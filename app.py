@@ -1,5 +1,5 @@
 import os, re, tempfile, requests, json
-from fastapi import FastAPI, Request
+from fastapi import FastAPI, Request, BackgroundTasks
 import pymupdf, arabic_reshaper
 from bidi.algorithm import get_display
 
@@ -106,12 +106,8 @@ def gemini_check():
     try: return {'ok':True,'result':gemini_translate(['Viruses are obligate cellular parasites.'])}
     except Exception as e: return {'ok':False,'error':str(e)[:400]}
 
-@app.post('/webhook')
-async def webhook(req:Request):
-    update=await req.json(); msg=update.get('message') or {}; chat=(msg.get('chat') or {}).get('id'); doc=msg.get('document')
-    if not chat or not doc: return {'ok':True}
-    if not (doc.get('file_name','').lower().endswith('.pdf') or doc.get('mime_type')=='application/pdf'):
-        send(chat,'أرسل ملف PDF فقط.'); return {'ok':True}
+_seen_updates=set()
+def process_document(chat,doc):
     send(chat,'استلمت الملف، جاري الترجمة تحت كل سطر...')
     try:
         info=requests.get(API+'/getFile',params={'file_id':doc['file_id']},timeout=30).json()
@@ -122,4 +118,16 @@ async def webhook(req:Request):
             translate_pdf(src,out); send_doc(chat,out)
     except Exception as e:
         send(chat,'تعذرت الترجمة: '+str(e)[:300])
+
+@app.post('/webhook')
+async def webhook(req:Request,bg:BackgroundTasks):
+    update=await req.json(); uid=update.get('update_id')
+    if uid in _seen_updates: return {'ok':True,'duplicate':True}
+    _seen_updates.add(uid)
+    if len(_seen_updates)>1000: _seen_updates.clear(); _seen_updates.add(uid)
+    msg=update.get('message') or {}; chat=(msg.get('chat') or {}).get('id'); doc=msg.get('document')
+    if not chat or not doc: return {'ok':True}
+    if not (doc.get('file_name','').lower().endswith('.pdf') or doc.get('mime_type')=='application/pdf'):
+        send(chat,'أرسل ملف PDF فقط.'); return {'ok':True}
+    bg.add_task(process_document,chat,doc)
     return {'ok':True}
