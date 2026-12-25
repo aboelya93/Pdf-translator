@@ -19,18 +19,15 @@ def gemini_translate(texts):
     r=requests.post('https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash-lite:generateContent',
       headers={'x-goog-api-key':key,'Content-Type':'application/json'},
       json={'contents':[{'parts':[{'text':prompt}]}],'generationConfig':{'temperature':0.1,'responseMimeType':'application/json'}},timeout=120)
-    r.raise_for_status()
+    if r.status_code!=200: raise RuntimeError(f'Gemini {r.status_code}: {r.text[:250]}')
     text=r.json()['candidates'][0]['content']['parts'][0]['text']
     out=json.loads(text)
     if not isinstance(out,list) or len(out)!=len(texts): raise ValueError('Gemini line count mismatch')
     return [str(x).strip() for x in out]
 
 def translate_lines(texts):
-    try:
-        out=gemini_translate(texts)
-        if out: return out
-    except Exception:
-        pass
+    out=gemini_translate(texts)
+    if out: return out
     global _translator,_sp
     if _translator is None:
         import ctranslate2, sentencepiece as spm
@@ -102,7 +99,12 @@ def translate_pdf(src,out):
     doc.save(out,garbage=4,deflate=True)
 
 @app.get('/')
-def health(): return {'ok':True}
+def health(): return {'ok':True,'gemini_key':bool(os.environ.get('GEMINI_API_KEY'))}
+
+@app.get('/gemini-check')
+def gemini_check():
+    try: return {'ok':True,'result':gemini_translate(['Viruses are obligate cellular parasites.'])}
+    except Exception as e: return {'ok':False,'error':str(e)[:400]}
 
 @app.post('/webhook')
 async def webhook(req:Request):
