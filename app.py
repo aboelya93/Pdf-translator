@@ -167,8 +167,12 @@ def translate_pdf(src,out,color='blue',mode='preserve'):
                 page.show_pdf_page(pymupdf.Rect(0,y,W,y+band_h),doc,pno,clip=pymupdf.Rect(0,band_top,W,band_bottom))
                 y+=band_h+12
                 for row in rows:
-                    shaped=get_display(arabic_reshaper.reshape(row)); w=arabic_font.text_length(shaped,fontsize=10.5)
-                    page.insert_text((45,y),shaped,fontfile=FONT_EXPANDED,fontname='arabic',fontsize=10.5,color=COLORS[color]); y+=15
+                    shaped=get_display(arabic_reshaper.reshape(row)); x=45
+                    for seg in re.findall(r'[A-Za-z0-9][A-Za-z0-9._%+\-/]*|[^A-Za-z0-9]+',shaped):
+                        latin=bool(re.match(r'[A-Za-z0-9]',seg)); f=FONT if latin else FONT_EXPANDED
+                        page.insert_text((x,y),seg,fontfile=f,fontname='latin' if latin else 'arabic',fontsize=10.5,color=COLORS[color])
+                        x+=pymupdf.Font(fontfile=f).text_length(seg,fontsize=10.5)
+                    y+=15
                 y+=6; prev=max(prev,band_bottom)
             content_bottom=prev
             for img in src_page.get_image_info(): content_bottom=max(content_bottom,img['bbox'][3])
