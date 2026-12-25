@@ -23,7 +23,6 @@ def allowed(user): return bool(OWNER_ID and user==OWNER_ID) or user in _users
 STORAGE_CHAT_ID=int(os.environ.get('STORAGE_CHAT_ID','0') or 0)
 def save_users():
     if not STORAGE_CHAT_ID: return
-    load_users()
     text='USERS_JSON:'+json.dumps(_users,ensure_ascii=False)
     try:
         chat=requests.get(API+'/getChat',params={'chat_id':STORAGE_CHAT_ID},timeout=30).json().get('result',{})
