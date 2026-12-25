@@ -134,6 +134,13 @@ def sign(page):
     text='By: Omar Abo Elya'; w=pymupdf.get_text_length(text,fontname='helv',fontsize=7)
     page.insert_text(((page.rect.width-w)/2,page.rect.height-18),text,fontname='helv',fontsize=7,color=(1,0,0))
 
+def insert_mixed(page,x,y,shaped,fontsize,color):
+    for seg in re.findall(r'\(?[A-Za-z0-9][A-Za-z0-9._%+\-/]*\)?|[^A-Za-z0-9()]+|[()]',shaped):
+        latin=bool(re.search(r'[A-Za-z0-9()]',seg)); f=FONT if latin else FONT_EXPANDED
+        page.insert_text((x,y),seg,fontfile=f,fontname='latin' if latin else 'arabic',fontsize=fontsize,color=color)
+        x+=pymupdf.Font(fontfile=f).text_length(seg,fontsize=fontsize)
+    return x
+
 def translate_pdf(src,out,color='blue',mode='preserve'):
     doc=pymupdf.open(src)
     pages=[]
@@ -167,12 +174,7 @@ def translate_pdf(src,out,color='blue',mode='preserve'):
                 page.show_pdf_page(pymupdf.Rect(0,y,W,y+band_h),doc,pno,clip=pymupdf.Rect(0,band_top,W,band_bottom))
                 y+=band_h+12
                 for row in rows:
-                    shaped=get_display(arabic_reshaper.reshape(row)); x=45
-                    for seg in re.findall(r'[A-Za-z0-9][A-Za-z0-9._%+\-/]*|[^A-Za-z0-9]+',shaped):
-                        latin=bool(re.match(r'[A-Za-z0-9]',seg)); f=FONT if latin else FONT_EXPANDED
-                        page.insert_text((x,y),seg,fontfile=f,fontname='latin' if latin else 'arabic',fontsize=10.5,color=COLORS[color])
-                        x+=pymupdf.Font(fontfile=f).text_length(seg,fontsize=10.5)
-                    y+=15
+                    shaped=get_display(arabic_reshaper.reshape(row)); insert_mixed(page,45,y,shaped,10.5,COLORS[color]); y+=15
                 y+=6; prev=max(prev,band_bottom)
             content_bottom=prev
             for img in src_page.get_image_info(): content_bottom=max(content_bottom,img['bbox'][3])
@@ -192,7 +194,7 @@ def translate_pdf(src,out,color='blue',mode='preserve'):
             fs=max(4.5,min(7.5,size*0.48))
             while fs>3.5 and pymupdf.get_text_length(shaped,fontname='helv',fontsize=fs)>max(90,bbox[2]-bbox[0]):
                 fs-=0.25
-            page.insert_text((bbox[0],bbox[3]+fs*0.82),shaped,fontfile=FONT,fontname='arabic',fontsize=fs,color=COLORS[color])
+            insert_mixed(page,bbox[0],bbox[3]+fs*0.82,shaped,fs,COLORS[color])
         sign(page)
     doc.save(out,garbage=4,deflate=True)
 
@@ -292,7 +294,7 @@ async def webhook(req:Request):
         if data.startswith('color:'):
             job['color']=data.split(':')[1]
             send(chat,'هل تريد الحفاظ على تقسيم الصفحة الأصلي مع ترجمة مصغرة تحافظ على السياق، أم ترجمة أكبر وأوضح مع توسيع المسافات وتغيير التقسيم؟',
-              [[{'text':'الحفاظ على التقسيم (موصى)','callback_data':'mode:preserve'}],
+              [[{'text':'الحفاظ على التقسيم','callback_data':'mode:preserve'}],
                [{'text':'ترجمة أكبر وأوضح','callback_data':'mode:expanded'}]])
         elif data.startswith('mode:'):
             job['mode']=data.split(':')[1]; _pending.pop(chat,None)
