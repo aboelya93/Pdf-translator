@@ -23,18 +23,22 @@ def allowed(user): return bool(OWNER_ID and user==OWNER_ID) or user in _users
 STORAGE_CHAT_ID=int(os.environ.get('STORAGE_CHAT_ID','0') or 0)
 def save_users():
     if not STORAGE_CHAT_ID: return
+    load_users()
     text='USERS_JSON:'+json.dumps(_users,ensure_ascii=False)
     try:
         chat=requests.get(API+'/getChat',params={'chat_id':STORAGE_CHAT_ID},timeout=30).json().get('result',{})
         pinned=chat.get('pinned_message') or {}
         if pinned.get('message_id'):
-            requests.post(API+'/editMessageText',data={'chat_id':STORAGE_CHAT_ID,'message_id':pinned['message_id'],'text':text},timeout=30)
+            r=requests.post(API+'/editMessageText',data={'chat_id':STORAGE_CHAT_ID,'message_id':pinned['message_id'],'text':text},timeout=30).json()
+            if not r.get('ok') and 'message is not modified' not in str(r):
+                r=requests.post(API+'/sendMessage',data={'chat_id':STORAGE_CHAT_ID,'text':text},timeout=30).json()
+                requests.post(API+'/pinChatMessage',data={'chat_id':STORAGE_CHAT_ID,'message_id':r['result']['message_id']},timeout=30)
         else:
             r=requests.post(API+'/sendMessage',data={'chat_id':STORAGE_CHAT_ID,'text':text},timeout=30).json()
             mid=r['result']['message_id']; requests.post(API+'/pinChatMessage',data={'chat_id':STORAGE_CHAT_ID,'message_id':mid},timeout=30)
     except Exception: pass
 def load_users():
-    if not STORAGE_CHAT_ID: return
+    if not STORAGE_CHAT_ID or _users: return
     try:
         chat=requests.get(API+'/getChat',params={'chat_id':STORAGE_CHAT_ID},timeout=30).json().get('result',{})
         text=(chat.get('pinned_message') or {}).get('text','')
