@@ -20,6 +20,27 @@ def today(): return (datetime.now(timezone.utc)+timedelta(hours=3)).date().isofo
 def used(user): return _counts.get((today(),user),0)
 def limit(user): return (_users.get(user) or {}).get('limit',_limits.get(user,DAILY_LIMIT))
 def allowed(user): return bool(OWNER_ID and user==OWNER_ID) or user in _users
+STORAGE_CHAT_ID=int(os.environ.get('STORAGE_CHAT_ID','0') or 0)
+def save_users():
+    if not STORAGE_CHAT_ID: return
+    text='USERS_JSON:'+json.dumps(_users,ensure_ascii=False)
+    try:
+        chat=requests.get(API+'/getChat',params={'chat_id':STORAGE_CHAT_ID},timeout=30).json().get('result',{})
+        pinned=chat.get('pinned_message') or {}
+        if pinned.get('message_id'):
+            requests.post(API+'/editMessageText',data={'chat_id':STORAGE_CHAT_ID,'message_id':pinned['message_id'],'text':text},timeout=30)
+        else:
+            r=requests.post(API+'/sendMessage',data={'chat_id':STORAGE_CHAT_ID,'text':text},timeout=30).json()
+            mid=r['result']['message_id']; requests.post(API+'/pinChatMessage',data={'chat_id':STORAGE_CHAT_ID,'message_id':mid},timeout=30)
+    except Exception: pass
+def load_users():
+    if not STORAGE_CHAT_ID: return
+    try:
+        chat=requests.get(API+'/getChat',params={'chat_id':STORAGE_CHAT_ID},timeout=30).json().get('result',{})
+        text=(chat.get('pinned_message') or {}).get('text','')
+        if text.startswith('USERS_JSON:'):
+            data=json.loads(text[11:]); _users.update({int(k):v for k,v in data.items()})
+    except Exception: pass
 def remaining(user): return 'غير محدود' if user==OWNER_ID and OWNER_ID else max(0,limit(user)-used(user))
 
 _translator=None; _sp=None; _cache={}
@@ -230,6 +251,7 @@ def office_to_pdf(src,out,ext):
 
 @app.on_event('startup')
 def setup_webhook():
+    load_users()
     base=os.environ.get('RENDER_EXTERNAL_URL','https://pdf-translator-juc1.onrender.com')
     requests.post(API+'/setWebhook',data={'url':base+'/webhook','allowed_updates':json.dumps(['message','callback_query'])},timeout=30)
 
@@ -305,17 +327,17 @@ async def webhook(req:Request):
             if action=='users':
                 txt='لا يوجد مستخدمون مضافون بعد.' if not _users else '\n'.join(f"{v['name']} | {uid} | المحاولات اليومية: {v['limit']}" for uid,v in _users.items())
                 panel(chat,txt,back_rows()); return {'ok':True}
-            if action=='add': _admin[chat]={'step':'add_name'}; panel(chat,'اكتب اسم المستخدم الجديد:',back_rows()); return {'ok':True}
+            if action=='add': _admin[chat]={'step':'add_name'}; _admin[chat]['prompt_id']=panel(chat,'اكتب اسم المستخدم الجديد:',back_rows()); return {'ok':True}
             if action in ('edit','delete') and len(parts)==2:
                 panel(chat,'اختر المستخدم:' if _users else 'لا يوجد مستخدمون مضافون بعد.',user_rows(action)); return {'ok':True}
             if action=='delete' and len(parts)==3:
                 target=int(parts[2]); old=_users.pop(target,None)
-                if old: send(target,'تم إيقاف استخدامك للبوت. إذا احتجت إعادة التفعيل تواصل مع @Omar_B_Salih.')
+                save_users()
                 panel(chat,f"تم حذف {old['name'] if old else target} وإيقاف البوت عنه."); return {'ok':True}
             if action=='edit' and len(parts)==3:
                 target=int(parts[2]); panel(chat,f"تعديل {_users[target]['name']}:",[[{'text':'الاسم','callback_data':f'admin:editname:{target}'}],[{'text':'المعرف','callback_data':f'admin:editid:{target}'}],[{'text':'عدد المحاولات','callback_data':f'admin:editlimit:{target}'}]]+back_rows()); return {'ok':True}
             if action in ('editname','editid') and len(parts)==3:
-                _admin[chat]={'step':action,'target':int(parts[2])}; panel(chat,'اكتب الاسم الجديد:' if action=='editname' else 'اكتب المعرف الجديد:',back_rows()); return {'ok':True}
+                _admin[chat]={'step':action,'target':int(parts[2])}; _admin[chat]['prompt_id']=panel(chat,'اكتب الاسم الجديد:' if action=='editname' else 'اكتب المعرف الجديد:',back_rows()); return {'ok':True}
             if action=='editlimit' and len(parts)==3:
                 target=int(parts[2]); rows=[[{'text':str(i),'callback_data':f'admin:setlimit:{target}:{i}'} for i in range(1,6)],[{'text':str(i),'callback_data':f'admin:setlimit:{target}:{i}'} for i in range(6,11)]]+back_rows()
                 panel(chat,'اختر عدد المحاولات اليومية:',rows); return {'ok':True}
@@ -324,21 +346,22 @@ async def webhook(req:Request):
                 if _admin.get(chat,{}).get('step')=='add_limit':
                     name=_admin[chat]['name']; _users[target]={'name':name,'limit':value}; _admin.pop(chat,None)
                     send(target,'تمت الموافقة على استخدامك للبوت. يمكنك الآن إرسال ملف PDF أو DOCX أو PPTX للترجمة.')
-                    panel(chat,f'تمت إضافة {name} بعدد محاولات يومية {value}، وأُرسل له إشعار الموافقة.')
+                    save_users(); panel(chat,f'تمت إضافة {name} بعدد محاولات يومية {value}، وأُرسل له إشعار الموافقة.')
                 else:
-                    _users[target]['limit']=value; panel(chat,f"تم تغيير عدد محاولات {_users[target]['name']} إلى {value}.")
+                    _users[target]['limit']=value; save_users(); panel(chat,f"تم تغيير عدد محاولات {_users[target]['name']} إلى {value}.")
                 return {'ok':True}
             return {'ok':True}
         if data.startswith('setlimit:') and OWNER_ID and user==OWNER_ID:
             _,target,value=data.split(':'); target=int(target); value=int(value); _limits[target]=value
             send(chat,f'تم تغيير عدد المحاولات اليومية للمستخدم {target} إلى {value}.'); return {'ok':True}
+        if data=='cancel': _pending.pop(chat,None); send(chat,'تم إلغاء الترجمة.'); return {'ok':True}
         job=_pending.get(chat)
         if not job: send(chat,'انتهت صلاحية هذا الاختيار، أعد إرسال الملف.'); return {'ok':True}
         if data.startswith('color:'):
             job['color']=data.split(':')[1]
             send(chat,'هل تريد الحفاظ على تقسيم الصفحة الأصلي مع ترجمة مصغرة تحافظ على السياق، أم ترجمة أكبر وأوضح مع توسيع المسافات وتغيير التقسيم؟',
               [[{'text':'الحفاظ على التقسيم','callback_data':'mode:preserve'}],
-               [{'text':'ترجمة أكبر وأوضح','callback_data':'mode:expanded'}]])
+               [{'text':'ترجمة أكبر وأوضح','callback_data':'mode:expanded'}],[{'text':'إلغاء','callback_data':'cancel'}]])
         elif data.startswith('mode:'):
             job['mode']=data.split(':')[1]; _pending.pop(chat,None)
             with _queue_lock:
@@ -349,20 +372,22 @@ async def webhook(req:Request):
         return {'ok':True}
     msg=update.get('message') or {}; chat=(msg.get('chat') or {}).get('id'); user=(msg.get('from') or {}).get('id'); doc=msg.get('document'); text=(msg.get('text') or '').strip()
     if not chat: return {'ok':True}
+    if text in ('storageid','/storageid'): send(chat,f'معرف هذه المحادثة للتخزين هو: {chat}'); return {'ok':True}
     if OWNER_ID and user==OWNER_ID and text in ('تحكم','/admin'):
         requests.post(API+'/deleteMessage',data={'chat_id':chat,'message_id':msg['message_id']},timeout=30); panel(chat); return {'ok':True}
     if OWNER_ID and user==OWNER_ID and chat in _admin and text:
         st=_admin[chat]; requests.post(API+'/deleteMessage',data={'chat_id':chat,'message_id':msg['message_id']},timeout=30)
-        if st['step']=='add_name': st.update(step='add_id',name=text); panel(chat,'اكتب معرف Telegram للمستخدم:',back_rows())
+        if st.get('prompt_id'): requests.post(API+'/deleteMessage',data={'chat_id':chat,'message_id':st['prompt_id']},timeout=30)
+        if st['step']=='add_name': st.update(step='add_id',name=text); st['prompt_id']=panel(chat,'اكتب معرف Telegram للمستخدم:',back_rows())
         elif st['step']=='add_id':
             if not text.isdigit(): panel(chat,'المعرف يجب أن يكون أرقاماً فقط. اكتبه مرة أخرى:',back_rows())
             else:
                 st.update(step='add_limit',target=int(text)); rows=[[{'text':str(i),'callback_data':f"admin:setlimit:{text}:{i}"} for i in range(1,6)],[{'text':str(i),'callback_data':f"admin:setlimit:{text}:{i}"} for i in range(6,11)]]+back_rows(); panel(chat,'اختر عدد المحاولات اليومية:',rows)
-        elif st['step']=='editname': _users[st['target']]['name']=text; _admin.pop(chat,None); panel(chat,'تم تعديل الاسم.')
+        elif st['step']=='editname': _users[st['target']]['name']=text; save_users(); _admin.pop(chat,None); panel(chat,'تم تعديل الاسم.')
         elif st['step']=='editid':
             if not text.isdigit(): panel(chat,'المعرف يجب أن يكون أرقاماً فقط. اكتبه مرة أخرى:',back_rows())
             else:
-                old=st['target']; _users[int(text)]=_users.pop(old); _admin.pop(chat,None); panel(chat,'تم تعديل المعرف.')
+                old=st['target']; _users[int(text)]=_users.pop(old); save_users(); _admin.pop(chat,None); panel(chat,'تم تعديل المعرف.')
         return {'ok':True}
     if text.lower().strip('/') in ('myid','id','معرفي'): send(chat,f'معرفك في Telegram هو: {user}'); return {'ok':True}
     if text.startswith(('/start','/remaining')):
@@ -379,5 +404,5 @@ async def webhook(req:Request):
         send(chat,f'وصلت إلى حد {limit(user)} ملفات مترجمة اليوم. حاول غداً.'); return {'ok':True}
     _pending[chat]={'doc':doc}
     send(chat,f'استلمت الملف. المتبقي لك اليوم قبل الترجمة: {remaining(user)}\nاختر لون خط الترجمة:',
-      [[{'text':'⚫ أسود','callback_data':'color:black'},{'text':'🔴 أحمر','callback_data':'color:red'},{'text':'🔵 أزرق','callback_data':'color:blue'}]])
+      [[{'text':'⚫ أسود','callback_data':'color:black'},{'text':'🔴 أحمر','callback_data':'color:red'},{'text':'🔵 أزرق','callback_data':'color:blue'}],[{'text':'إلغاء','callback_data':'cancel'}]])
     return {'ok':True}
