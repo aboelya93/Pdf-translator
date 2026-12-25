@@ -339,7 +339,7 @@ async def webhook(req:Request):
         if data.startswith('color:'):
             job['color']=data.split(':')[1]
             send(chat,'هل تريد الحفاظ على تقسيم الصفحة الأصلي مع ترجمة مصغرة تحافظ على السياق، أم ترجمة أكبر وأوضح مع توسيع المسافات وتغيير التقسيم؟',
-              [[{'text':'الحفاظ على التقسيم','callback_data':'mode:preserve'}],
+              [[{'text':'⭐ الحفاظ على التقسيم','callback_data':'mode:preserve'}],
                [{'text':'ترجمة أكبر وأوضح','callback_data':'mode:expanded'}],[{'text':'إلغاء','callback_data':'cancel'}]])
         elif data.startswith('mode:'):
             job['mode']=data.split(':')[1]; _pending.pop(chat,None)
