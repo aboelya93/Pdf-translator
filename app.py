@@ -135,8 +135,8 @@ def sign(page):
     page.insert_text(((page.rect.width-w)/2,page.rect.height-18),text,fontname='helv',fontsize=7,color=(1,0,0))
 
 def insert_mixed(page,x,y,shaped,fontsize,color):
-    for seg in re.findall(r'[\x00-\x7f]+|[^\x00-\x7f]+',shaped):
-        latin=ord(seg[0])<128; f=FONT if latin else FONT_EXPANDED
+    for seg in re.findall(r'[\x00-\x7f•·–—]+|[^\x00-\x7f•·–—]+',shaped):
+        latin=ord(seg[0])<128 or seg[0] in '•·–—'; f=FONT if latin else FONT_EXPANDED
         page.insert_text((x,y),seg,fontfile=f,fontname='latin' if latin else 'arabic',fontsize=fontsize,color=color)
         x+=pymupdf.Font(fontfile=f).text_length(seg,fontsize=fontsize)
     return x
