@@ -1,5 +1,7 @@
 import os, re, tempfile, requests, json, time
 from concurrent.futures import ThreadPoolExecutor
+import threading
+_gemini_lock=threading.Lock(); _last_gemini=0
 from fastapi import FastAPI, Request, BackgroundTasks
 import pymupdf, arabic_reshaper
 from bidi.algorithm import get_display
@@ -13,14 +15,19 @@ _translator=None; _sp=None; _cache={}
 def gemini_translate(texts,_retry=0):
     key=os.environ.get('GEMINI_API_KEY')
     if not key: return None
-    if len(texts)>20:
+    if len(texts)>40:
         out=[]
-        for i in range(0,len(texts),20): out.extend(gemini_translate(texts[i:i+20]))
+        for i in range(0,len(texts),40): out.extend(gemini_translate(texts[i:i+40]))
         return out
     prompt=('Translate these English PDF lines into accurate scientific Arabic. '
       'Use the surrounding lines as context so the Arabic reads continuously. '
       'Return ONLY a JSON array of strings with exactly the same number and order of lines. '
       'Keep DNA, RNA, numbers and units unchanged. Do not add explanations.\n'+json.dumps(texts,ensure_ascii=False))
+    global _last_gemini
+    with _gemini_lock:
+        wait=4-(time.time()-_last_gemini)
+        if wait>0: time.sleep(wait)
+        _last_gemini=time.time()
     last=None
     for attempt in range(4):
         try:
