@@ -1,4 +1,5 @@
 import os, re, tempfile, requests, json, time
+from concurrent.futures import ThreadPoolExecutor
 from fastapi import FastAPI, Request, BackgroundTasks
 import pymupdf, arabic_reshaper
 from bidi.algorithm import get_display
@@ -21,7 +22,7 @@ def gemini_translate(texts):
         try:
             r=requests.post('https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent',
               headers={'x-goog-api-key':key,'Content-Type':'application/json'},
-              json={'contents':[{'parts':[{'text':prompt}]}],'generationConfig':{'temperature':0.1,'responseMimeType':'application/json'}},timeout=120)
+              json={'contents':[{'parts':[{'text':prompt}]}],'generationConfig':{'temperature':0.1,'responseMimeType':'application/json','thinkingConfig':{'thinkingBudget':0}}},timeout=120)
             break
         except requests.RequestException as e:
             last=e; time.sleep(2*(attempt+1))
@@ -91,11 +92,15 @@ def ocr_lines(page):
 
 def translate_pdf(src,out):
     doc=pymupdf.open(src)
+    pages=[]
     for page in doc:
         lines=page_lines(page)
         if sum(len(x[1]) for x in lines)<100:
             lines=ocr_lines(page)
-        translations=translate_lines([x[1] for x in lines])
+        pages.append(lines)
+    with ThreadPoolExecutor(max_workers=4) as ex:
+        all_translations=list(ex.map(lambda lines:translate_lines([x[1] for x in lines]),pages))
+    for page,lines,translations in zip(doc,pages,all_translations):
         for (bbox,text,size),ar in zip(lines,translations):
             if not ar: continue
             shaped=get_display(arabic_reshaper.reshape(ar))
