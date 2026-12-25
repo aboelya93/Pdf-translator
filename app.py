@@ -10,6 +10,7 @@ from bidi.algorithm import get_display
 TOKEN=os.environ['BOT_TOKEN']
 API=f'https://api.telegram.org/bot{TOKEN}'
 FONT='/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf'
+FONT_EXPANDED='/usr/share/fonts/truetype/noto/NotoNaskhArabic-Regular.ttf'
 app=FastAPI()
 OWNER_ID=int(os.environ.get('OWNER_TELEGRAM_ID','0') or 0)
 DAILY_LIMIT=5
@@ -144,7 +145,7 @@ def translate_pdf(src,out,color='blue',mode='preserve'):
     with ThreadPoolExecutor(max_workers=2) as ex:
         all_translations=list(ex.map(lambda lines:translate_lines([x[1] for x in lines]),pages))
     if mode=='expanded':
-        new=pymupdf.open(); arabic_font=pymupdf.Font(fontfile=FONT); page=None; y=35
+        new=pymupdf.open(); arabic_font=pymupdf.Font(fontfile=FONT_EXPANDED); page=None; y=35
         for pno,(lines,translations) in enumerate(zip(pages,all_translations)):
             src_page=doc[pno]; W,H=src_page.rect.width,src_page.rect.height; prev=0
             if page is None: page=new.new_page(width=W,height=H)
@@ -167,7 +168,7 @@ def translate_pdf(src,out,color='blue',mode='preserve'):
                 y+=band_h+12
                 for row in rows:
                     shaped=get_display(arabic_reshaper.reshape(row)); w=arabic_font.text_length(shaped,fontsize=10.5)
-                    page.insert_text((W-45-w,y),shaped,fontfile=FONT,fontname='arabic',fontsize=10.5,color=COLORS[color]); y+=15
+                    page.insert_text((45,y),shaped,fontfile=FONT_EXPANDED,fontname='arabic',fontsize=10.5,color=COLORS[color]); y+=15
                 y+=6; prev=max(prev,band_bottom)
             content_bottom=prev
             for img in src_page.get_image_info(): content_bottom=max(content_bottom,img['bbox'][3])
@@ -294,7 +295,7 @@ async def webhook(req:Request):
             with _queue_lock:
                 _queued+=1; pos=_queued
             if pos>1: status_id=send(chat,f'يوجد {pos-1} عملية قبلك في قائمة الانتظار. دورك رقم {pos}، انتظر من فضلك وسنبدأ تلقائياً.')
-            else: status_id=send(chat,'أنت الأول في قائمة الانتظار، ستبدأ الترجمة الآن.')
+            else: status_id=None
             _job_queue.put((chat,user,job['doc'],job['color'],job['mode'],status_id))
         return {'ok':True}
     msg=update.get('message') or {}; chat=(msg.get('chat') or {}).get('id'); user=(msg.get('from') or {}).get('id'); doc=msg.get('document'); text=(msg.get('text') or '').strip()
@@ -315,5 +316,5 @@ async def webhook(req:Request):
         send(chat,f'وصلت إلى حد {limit(user)} ملفات مترجمة اليوم. حاول غداً.'); return {'ok':True}
     _pending[chat]={'doc':doc}
     send(chat,f'استلمت الملف. المتبقي لك اليوم قبل الترجمة: {remaining(user)}\nاختر لون خط الترجمة:',
-      [[{'text':'أزرق','callback_data':'color:blue'},{'text':'أحمر','callback_data':'color:red'},{'text':'أسود','callback_data':'color:black'}]])
+      [[{'text':'أسود','callback_data':'color:black'},{'text':'أحمر','callback_data':'color:red'},{'text':'أزرق','callback_data':'color:blue'}]])
     return {'ok':True}
