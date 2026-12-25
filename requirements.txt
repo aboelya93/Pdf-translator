@@ -6,4 +6,3 @@ arabic-reshaper
 python-bidi
 pytesseract
 Pillow
-argostranslate

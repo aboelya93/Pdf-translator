@@ -2,12 +2,18 @@ import os, re, tempfile, requests
 from fastapi import FastAPI, Request
 import pymupdf, arabic_reshaper
 from bidi.algorithm import get_display
-import argostranslate.translate as argos
 
 TOKEN=os.environ['BOT_TOKEN']
 API=f'https://api.telegram.org/bot{TOKEN}'
 FONT='/usr/share/fonts/truetype/noto/NotoSansArabic-Regular.ttf'
 app=FastAPI()
+
+_cache={}
+def translate_line(text):
+    if text in _cache: return _cache[text]
+    r=requests.get('https://translate.googleapis.com/translate_a/single',params={'client':'gtx','sl':'en','tl':'ar','dt':'t','q':text},timeout=30)
+    r.raise_for_status(); ar=''.join(x[0] for x in r.json()[0] if x and x[0]).strip()
+    _cache[text]=ar; return ar
 
 def send(chat_id,text):
     requests.post(API+'/sendMessage',data={'chat_id':chat_id,'text':text},timeout=30)
@@ -53,7 +59,7 @@ def translate_pdf(src,out):
         if sum(len(x[1]) for x in lines)<100:
             lines=ocr_lines(page)
         for bbox,text,size in lines:
-            ar=argos.translate(text,'en','ar').strip()
+            ar=translate_line(text)
             if not ar: continue
             shaped=get_display(arabic_reshaper.reshape(ar))
             fs=max(4.5,min(7.5,size*0.48))
