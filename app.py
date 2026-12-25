@@ -299,7 +299,7 @@ async def webhook(req:Request):
         requests.post(API+'/deleteMessage',data={'chat_id':chat,'message_id':msg['message_id']},timeout=30)
         rows=[[{'text':str(i),'callback_data':f'setlimit:{target}:{i}'} for i in range(1,6)],[{'text':str(i),'callback_data':f'setlimit:{target}:{i}'} for i in range(6,11)]]
         send(chat,f'اختر عدد المحاولات اليومية للمستخدم {target}:',rows); return {'ok':True}
-    if text.startswith('/myid'): send(chat,f'معرفك في Telegram هو: {user}'); return {'ok':True}
+    if text.lower().strip('/') in ('myid','id','معرفي'): send(chat,f'معرفك في Telegram هو: {user}'); return {'ok':True}
     if text.startswith(('/start','/remaining')):
         send(chat,f'أرسل ملف PDF أو DOCX أو PPTX وسأترجمه تحت كل سطر وأعيده PDF.\nالملفات المتبقية لك اليوم: {remaining(user)}'); return {'ok':True}
     if not doc: return {'ok':True}
