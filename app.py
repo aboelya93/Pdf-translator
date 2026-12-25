@@ -13,11 +13,12 @@ FONT='/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf'
 app=FastAPI()
 OWNER_ID=int(os.environ.get('OWNER_TELEGRAM_ID','0') or 0)
 DAILY_LIMIT=5
-_counts={}; _pending={}; _job_queue=queue.Queue(); _queue_lock=threading.Lock(); _queued=0
+_counts={}; _limits={}; _pending={}; _job_queue=queue.Queue(); _queue_lock=threading.Lock(); _queued=0
 COLORS={'blue':(0,0,0.75),'red':(0.85,0,0),'black':(0,0,0)}
 def today(): return (datetime.now(timezone.utc)+timedelta(hours=3)).date().isoformat()
 def used(user): return _counts.get((today(),user),0)
-def remaining(user): return 'غير محدود' if user==OWNER_ID and OWNER_ID else max(0,DAILY_LIMIT-used(user))
+def limit(user): return _limits.get(user,DAILY_LIMIT)
+def remaining(user): return 'غير محدود' if user==OWNER_ID and OWNER_ID else max(0,limit(user)-used(user))
 
 _translator=None; _sp=None; _cache={}
 def gemini_translate(texts,_retry=0):
@@ -82,7 +83,7 @@ def send(chat_id,text,keyboard=None):
     data={'chat_id':chat_id,'text':text}
     if keyboard: data['reply_markup']=json.dumps({'inline_keyboard':keyboard})
     requests.post(API+'/sendMessage',data=data,timeout=30)
-def send_doc(chat_id,path,caption='تمت الترجمة تحت كل سطر'):
+def send_doc(chat_id,path,caption='تمت الترجمة تحت كل سطر\nBy: @Omar_B_Salih'):
     with open(path,'rb') as f:
         r=requests.post(API+'/sendDocument',data={'chat_id':chat_id,'caption':caption},files={'document':f},timeout=120)
     r.raise_for_status()
@@ -141,10 +142,10 @@ def translate_pdf(src,out,color='blue',mode='preserve'):
     with ThreadPoolExecutor(max_workers=2) as ex:
         all_translations=list(ex.map(lambda lines:translate_lines([x[1] for x in lines]),pages))
     if mode=='expanded':
-        new=pymupdf.open(); arabic_font=pymupdf.Font(fontfile=FONT)
+        new=pymupdf.open(); arabic_font=pymupdf.Font(fontfile=FONT); page=None; y=35
         for pno,(lines,translations) in enumerate(zip(pages,all_translations)):
-            src_page=doc[pno]; W,H=src_page.rect.width,src_page.rect.height
-            page=new.new_page(width=W,height=H); y=35; prev=0
+            src_page=doc[pno]; W,H=src_page.rect.width,src_page.rect.height; prev=0
+            if page is None: page=new.new_page(width=W,height=H)
             items=sorted(zip(lines,translations),key=lambda x:x[0][0][1])
             def wrap_ar(text):
                 words=text.split(); rows=[]; cur=''
@@ -166,11 +167,15 @@ def translate_pdf(src,out,color='blue',mode='preserve'):
                     shaped=get_display(arabic_reshaper.reshape(row)); w=arabic_font.text_length(shaped,fontsize=10.5)
                     page.insert_text((W-45-w,y),shaped,fontfile=FONT,fontname='arabic',fontsize=10.5,color=COLORS[color]); y+=15
                 y+=6; prev=max(prev,band_bottom)
-            if prev<H:
-                band_h=H-prev
+            content_bottom=prev
+            for img in src_page.get_image_info(): content_bottom=max(content_bottom,img['bbox'][3])
+            for d in src_page.get_drawings(): content_bottom=max(content_bottom,d['rect'].y1)
+            content_bottom=min(H,content_bottom+4)
+            if content_bottom>prev+2:
+                band_h=content_bottom-prev
                 if y+band_h>H-35: sign(page); page=new.new_page(width=W,height=H); y=35
-                page.show_pdf_page(pymupdf.Rect(0,y,W,y+band_h),doc,pno,clip=pymupdf.Rect(0,prev,W,H))
-            sign(page)
+                page.show_pdf_page(pymupdf.Rect(0,y,W,y+band_h),doc,pno,clip=pymupdf.Rect(0,prev,W,content_bottom)); y+=band_h+10
+        if page is not None: sign(page)
         new.save(out,garbage=4,deflate=True); return
     for page,lines,translations in zip(doc,pages,all_translations):
         for (bbox,text,size),ar in zip(lines,translations):
@@ -243,6 +248,7 @@ def process_job(job):
             send_doc(chat,out)
         if not (OWNER_ID and user==OWNER_ID): _counts[(today(),user)]=used(user)+1
         send(chat,f"تمت الترجمة بنجاح. الملفات المتبقية لك اليوم: {remaining(user)}")
+        send(chat,'ملاحظة: إذا أرسلت ملفاً جديداً، انتظر قليلاً حتى يؤكد البوت استلامه ولا ترسل نسخة أخرى؛ فقد تكون الخدمة نائمة وتحتاج وقتاً للاستيقاظ.')
     except Exception as e:
         send(chat,'تعذرت الترجمة: '+str(e)[:300]+f"\nلم تُحسب هذه المحاولة. المتبقي اليوم: {remaining(user)}")
 
@@ -268,6 +274,9 @@ async def webhook(req:Request):
         requests.post(API+'/answerCallbackQuery',data={'callback_query_id':cb['id']},timeout=30)
         chat=cb['message']['chat']['id']; user=cb['from']['id']; data=cb.get('data','')
         requests.post(API+'/deleteMessage',data={'chat_id':chat,'message_id':cb['message']['message_id']},timeout=30)
+        if data.startswith('setlimit:') and OWNER_ID and user==OWNER_ID:
+            _,target,value=data.split(':'); target=int(target); value=int(value); _limits[target]=value
+            send(chat,f'تم تغيير عدد المحاولات اليومية للمستخدم {target} إلى {value}.'); return {'ok':True}
         job=_pending.get(chat)
         if not job: send(chat,'انتهت صلاحية هذا الاختيار، أعد إرسال الملف.'); return {'ok':True}
         if data.startswith('color:'):
@@ -285,6 +294,11 @@ async def webhook(req:Request):
         return {'ok':True}
     msg=update.get('message') or {}; chat=(msg.get('chat') or {}).get('id'); user=(msg.get('from') or {}).get('id'); doc=msg.get('document'); text=(msg.get('text') or '').strip()
     if not chat: return {'ok':True}
+    if OWNER_ID and user==OWNER_ID and re.fullmatch(r'(?:حد|/limit)\s+\d+',text):
+        target=int(text.split()[-1])
+        requests.post(API+'/deleteMessage',data={'chat_id':chat,'message_id':msg['message_id']},timeout=30)
+        rows=[[{'text':str(i),'callback_data':f'setlimit:{target}:{i}'} for i in range(1,6)],[{'text':str(i),'callback_data':f'setlimit:{target}:{i}'} for i in range(6,11)]]
+        send(chat,f'اختر عدد المحاولات اليومية للمستخدم {target}:',rows); return {'ok':True}
     if text.startswith('/myid'): send(chat,f'معرفك في Telegram هو: {user}'); return {'ok':True}
     if text.startswith(('/start','/remaining')):
         send(chat,f'أرسل ملف PDF أو DOCX أو PPTX وسأترجمه تحت كل سطر وأعيده PDF.\nالملفات المتبقية لك اليوم: {remaining(user)}'); return {'ok':True}
@@ -292,8 +306,8 @@ async def webhook(req:Request):
     name=doc.get('file_name','').lower()
     if not name.endswith(('.pdf','.docx','.pptx')):
         send(chat,'أرسل ملف PDF أو DOCX أو PPTX فقط.'); return {'ok':True}
-    if not (OWNER_ID and user==OWNER_ID) and used(user)>=DAILY_LIMIT:
-        send(chat,'وصلت إلى حد 5 ملفات مترجمة اليوم. حاول غداً.'); return {'ok':True}
+    if not (OWNER_ID and user==OWNER_ID) and used(user)>=limit(user):
+        send(chat,f'وصلت إلى حد {limit(user)} ملفات مترجمة اليوم. حاول غداً.'); return {'ok':True}
     _pending[chat]={'doc':doc}
     send(chat,f'استلمت الملف. المتبقي لك اليوم قبل الترجمة: {remaining(user)}\nاختر لون خط الترجمة:',
       [[{'text':'أزرق','callback_data':'color:blue'},{'text':'أحمر','callback_data':'color:red'},{'text':'أسود','callback_data':'color:black'}]])
