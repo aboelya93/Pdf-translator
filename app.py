@@ -10,9 +10,13 @@ FONT='/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf'
 app=FastAPI()
 
 _translator=None; _sp=None; _cache={}
-def gemini_translate(texts):
+def gemini_translate(texts,_retry=0):
     key=os.environ.get('GEMINI_API_KEY')
     if not key: return None
+    if len(texts)>20:
+        out=[]
+        for i in range(0,len(texts),20): out.extend(gemini_translate(texts[i:i+20]))
+        return out
     prompt=('Translate these English PDF lines into accurate scientific Arabic. '
       'Use the surrounding lines as context so the Arabic reads continuously. '
       'Return ONLY a JSON array of strings with exactly the same number and order of lines. '
@@ -31,7 +35,9 @@ def gemini_translate(texts):
     if r.status_code!=200: raise RuntimeError(f'Gemini {r.status_code}: {r.text[:250]}')
     text=r.json()['candidates'][0]['content']['parts'][0]['text']
     out=json.loads(text)
-    if not isinstance(out,list) or len(out)!=len(texts): raise ValueError('Gemini line count mismatch')
+    if not isinstance(out,list) or len(out)!=len(texts):
+        if _retry<2: return gemini_translate(texts,_retry+1)
+        raise ValueError('Gemini line count mismatch')
     return [str(x).strip() for x in out]
 
 def translate_lines(texts):
