@@ -96,7 +96,15 @@ def ocr_lines(page):
         if not text: continue
         key=(data['block_num'][i],data['par_num'][i],data['line_num'][i])
         groups.setdefault(key,[]).append(i)
+    split_groups=[]
     for idxs in groups.values():
+        idxs=sorted(idxs,key=lambda i:data['left'][i]); cur=[idxs[0]]
+        for prev,i in zip(idxs,idxs[1:]):
+            if data['left'][i]-(data['left'][prev]+data['width'][prev])>60:
+                split_groups.append(cur); cur=[i]
+            else: cur.append(i)
+        split_groups.append(cur)
+    for idxs in split_groups:
         text=' '.join(data['text'][i] for i in idxs).strip()
         if len(text)<2 or not re.search(r'[A-Za-z]',text): continue
         x0=min(data['left'][i] for i in idxs)/2; y0=min(data['top'][i] for i in idxs)/2
