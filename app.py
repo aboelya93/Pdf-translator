@@ -1,4 +1,4 @@
-import os, re, tempfile, requests, json
+import os, re, tempfile, requests, json, time
 from fastapi import FastAPI, Request, BackgroundTasks
 import pymupdf, arabic_reshaper
 from bidi.algorithm import get_display
@@ -16,9 +16,16 @@ def gemini_translate(texts):
       'Use the surrounding lines as context so the Arabic reads continuously. '
       'Return ONLY a JSON array of strings with exactly the same number and order of lines. '
       'Keep DNA, RNA, numbers and units unchanged. Do not add explanations.\n'+json.dumps(texts,ensure_ascii=False))
-    r=requests.post('https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent',
-      headers={'x-goog-api-key':key,'Content-Type':'application/json'},
-      json={'contents':[{'parts':[{'text':prompt}]}],'generationConfig':{'temperature':0.1,'responseMimeType':'application/json'}},timeout=120)
+    last=None
+    for attempt in range(4):
+        try:
+            r=requests.post('https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent',
+              headers={'x-goog-api-key':key,'Content-Type':'application/json'},
+              json={'contents':[{'parts':[{'text':prompt}]}],'generationConfig':{'temperature':0.1,'responseMimeType':'application/json'}},timeout=120)
+            break
+        except requests.RequestException as e:
+            last=e; time.sleep(2*(attempt+1))
+    else: raise last
     if r.status_code!=200: raise RuntimeError(f'Gemini {r.status_code}: {r.text[:250]}')
     text=r.json()['candidates'][0]['content']['parts'][0]['text']
     out=json.loads(text)
