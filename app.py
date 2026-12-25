@@ -38,7 +38,7 @@ def save_users():
             mid=r['result']['message_id']; requests.post(API+'/pinChatMessage',data={'chat_id':STORAGE_CHAT_ID,'message_id':mid},timeout=30)
     except Exception: pass
 def load_users():
-    if not STORAGE_CHAT_ID or _users: return
+    if not STORAGE_CHAT_ID: return
     try:
         chat=requests.get(API+'/getChat',params={'chat_id':STORAGE_CHAT_ID},timeout=30).json().get('result',{})
         text=(chat.get('pinned_message') or {}).get('text','')
@@ -288,7 +288,7 @@ def user_rows(action):
 @app.post('/webhook')
 async def webhook(req:Request):
     global _queued
-    update=await req.json(); uid=update.get('update_id')
+    update=await req.json(); uid=update.get('update_id'); load_users()
     if uid in _seen_updates: return {'ok':True,'duplicate':True}
     _seen_updates.add(uid)
     if len(_seen_updates)>1000: _seen_updates.clear(); _seen_updates.add(uid)
