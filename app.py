@@ -221,30 +221,30 @@ def translate_pdf(src,out,color='blue',mode='preserve'):
     doc.save(out,garbage=4,deflate=True)
 
 def office_to_pdf(src,out,ext):
-    texts=[]
+    texts=[]; page_w,page_h=595,842
     if ext=='.docx':
         from docx import Document
-        d=Document(src); texts=[p.text.strip() for p in d.paragraphs if p.text.strip()]
+        d=Document(src); sec=d.sections[0]; page_w,page_h=sec.page_width.pt,sec.page_height.pt; texts=[p.text.strip() for p in d.paragraphs if p.text.strip()]
         for t in d.tables:
             for row in t.rows: texts.append(' | '.join(c.text.strip() for c in row.cells if c.text.strip()))
     else:
         from pptx import Presentation
-        prs=Presentation(src)
+        prs=Presentation(src); page_w,page_h=prs.slide_width/12700,prs.slide_height/12700
         for slide in prs.slides:
             for shape in slide.shapes:
                 if hasattr(shape,'text') and shape.text.strip(): texts.extend(x.strip() for x in shape.text.splitlines() if x.strip())
             texts.append('')
-    doc=pymupdf.open(); page=doc.new_page(width=595,height=842); y=50
+    doc=pymupdf.open(); page=doc.new_page(width=page_w,height=page_h); y=50
     for text in texts:
         if not text: y+=18; continue
         words=text.split(); rows=[]; cur=''
         for word in words:
             trial=(cur+' '+word).strip()
-            if pymupdf.get_text_length(trial,fontname='helv',fontsize=12)>500 and cur: rows.append(cur); cur=word
+            if pymupdf.get_text_length(trial,fontname='helv',fontsize=12)>page_w-90 and cur: rows.append(cur); cur=word
             else: cur=trial
         if cur: rows.append(cur)
         for row in rows:
-            if y>790: page=doc.new_page(width=595,height=842); y=50
+            if y>page_h-50: page=doc.new_page(width=page_w,height=page_h); y=50
             page.insert_text((45,y),row,fontname='helv',fontsize=12); y+=34
         y+=8
     doc.save(out)
