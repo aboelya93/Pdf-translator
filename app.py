@@ -14,7 +14,7 @@ FONT_EXPANDED='/usr/share/fonts/truetype/noto/NotoNaskhArabic-Regular.ttf'
 app=FastAPI()
 OWNER_ID=int(os.environ.get('OWNER_TELEGRAM_ID','0') or 0)
 DAILY_LIMIT=5
-_counts={}; _limits={}; _users={}; _admin={}; _pending={}; _job_queue=queue.Queue(); _queue_lock=threading.Lock(); _queued=0
+_counts={}; _limits={}; _users={}; _admin={}; _joining={}; _pending={}; _job_queue=queue.Queue(); _queue_lock=threading.Lock(); _queued=0
 COLORS={'blue':(0,0,0.75),'red':(0.85,0,0),'black':(0,0,0)}
 def today(): return (datetime.now(timezone.utc)+timedelta(hours=3)).date().isoformat()
 def used(user): return _counts.get((today(),user),0)
@@ -294,8 +294,7 @@ async def webhook(req:Request):
         chat=cb['message']['chat']['id']; user=cb['from']['id']; data=cb.get('data','')
         requests.post(API+'/deleteMessage',data={'chat_id':chat,'message_id':cb['message']['message_id']},timeout=30)
         if data=='join':
-            send(chat,f'معرفك في Telegram هو: {user}')
-            send(chat,'أرسل معرفك إلى @Omar_B_Salih وانتظر الموافقة على الانضمام. بعد الموافقة سيصلك إشعار من البوت ويمكنك إرسال ملف للترجمة.')
+            _joining[chat]=send(chat,'اكتب اسمك الكامل لطلب الانضمام:')
             return {'ok':True}
         if data.startswith('admin:') and OWNER_ID and user==OWNER_ID:
             parts=data.split(':'); action=parts[1]
@@ -370,6 +369,13 @@ async def webhook(req:Request):
     if text.startswith(('/start','/remaining')):
         if not allowed(user): send(chat,'هذا البوت خاص بالمستخدمين المعتمدين فقط.',[[{'text':'انضمام','callback_data':'join'}]])
         else: send(chat,f'أرسل ملف PDF أو DOCX أو PPTX وسأترجمه تحت كل سطر وأعيده PDF.\nالملفات المتبقية لك اليوم: {remaining(user)}')
+        return {'ok':True}
+    if chat in _joining and text and not allowed(user):
+        prompt_id=_joining.pop(chat)
+        for mid in (prompt_id,msg['message_id']):
+            if mid: requests.post(API+'/deleteMessage',data={'chat_id':chat,'message_id':mid},timeout=30)
+        send(chat,'طلبك قيد المعالجة. سيصلك إشعار من البوت عند الموافقة.')
+        if STORAGE_CHAT_ID: send(STORAGE_CHAT_ID,f'طلب انضمام جديد\nالاسم: {text}\nالمعرف: {user}')
         return {'ok':True}
     if not doc: return {'ok':True}
     if not allowed(user):
