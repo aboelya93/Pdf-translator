@@ -203,6 +203,11 @@ def office_to_pdf(src,out,ext):
         y+=8
     doc.save(out)
 
+@app.on_event('startup')
+def setup_webhook():
+    base=os.environ.get('RENDER_EXTERNAL_URL','https://pdf-translator-juc1.onrender.com')
+    requests.post(API+'/setWebhook',data={'url':base+'/webhook','allowed_updates':json.dumps(['message','callback_query'])},timeout=30)
+
 @app.get('/')
 def health(): return {'ok':True,'gemini_key':bool(os.environ.get('GEMINI_API_KEY'))}
 
