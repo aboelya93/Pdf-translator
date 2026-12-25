@@ -1,4 +1,5 @@
-import os, re, tempfile, requests, json, time
+import os, re, tempfile, requests, json, time, queue
+from datetime import datetime, timedelta, timezone
 from concurrent.futures import ThreadPoolExecutor
 import threading
 _gemini_lock=threading.Lock(); _last_gemini=0
@@ -10,6 +11,13 @@ TOKEN=os.environ['BOT_TOKEN']
 API=f'https://api.telegram.org/bot{TOKEN}'
 FONT='/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf'
 app=FastAPI()
+OWNER_ID=int(os.environ.get('OWNER_TELEGRAM_ID','0') or 0)
+DAILY_LIMIT=5
+_counts={}; _pending={}; _job_queue=queue.Queue(); _queue_lock=threading.Lock(); _queued=0
+COLORS={'blue':(0,0,0.75),'red':(0.85,0,0),'black':(0,0,0)}
+def today(): return (datetime.now(timezone.utc)+timedelta(hours=3)).date().isoformat()
+def used(user): return _counts.get((today(),user),0)
+def remaining(user): return 'غير محدود' if user==OWNER_ID and OWNER_ID else max(0,DAILY_LIMIT-used(user))
 
 _translator=None; _sp=None; _cache={}
 def gemini_translate(texts,_retry=0):
@@ -70,11 +78,14 @@ def translate_lines(texts):
             ar=_sp.decode(res.hypotheses[0]).strip(); _cache[texts[i]]=ar; out[i]=ar
     return out
 
-def send(chat_id,text):
-    requests.post(API+'/sendMessage',data={'chat_id':chat_id,'text':text},timeout=30)
-def send_doc(chat_id,path):
+def send(chat_id,text,keyboard=None):
+    data={'chat_id':chat_id,'text':text}
+    if keyboard: data['reply_markup']=json.dumps({'inline_keyboard':keyboard})
+    requests.post(API+'/sendMessage',data=data,timeout=30)
+def send_doc(chat_id,path,caption='تمت الترجمة تحت كل سطر'):
     with open(path,'rb') as f:
-        requests.post(API+'/sendDocument',data={'chat_id':chat_id,'caption':'تمت الترجمة تحت كل سطر'},files={'document':f},timeout=120)
+        r=requests.post(API+'/sendDocument',data={'chat_id':chat_id,'caption':caption},files={'document':f},timeout=120)
+    r.raise_for_status()
 
 def page_lines(page):
     lines=[]
@@ -115,7 +126,11 @@ def ocr_lines(page):
         lines.append(((x0,y0,x1,y1),text,max(10,(y1-y0)*0.8)))
     return lines
 
-def translate_pdf(src,out):
+def sign(page):
+    text='By: Omar Abo Elya'; w=pymupdf.get_text_length(text,fontname='helv',fontsize=9)
+    page.insert_text(((page.rect.width-w)/2,page.rect.height-18),text,fontname='helv',fontsize=9,color=(1,0,0))
+
+def translate_pdf(src,out,color='blue',mode='preserve'):
     doc=pymupdf.open(src)
     pages=[]
     for page in doc:
@@ -125,6 +140,29 @@ def translate_pdf(src,out):
         pages.append(lines)
     with ThreadPoolExecutor(max_workers=2) as ex:
         all_translations=list(ex.map(lambda lines:translate_lines([x[1] for x in lines]),pages))
+    if mode=='expanded':
+        new=pymupdf.open(); page=new.new_page(width=595,height=842); y=45
+        def wrap(text,font,fs,width):
+            words=text.split(); rows=[]; cur=''
+            for word in words:
+                trial=(cur+' '+word).strip()
+                if pymupdf.get_text_length(trial,fontname=font,fontsize=fs)>width and cur: rows.append(cur); cur=word
+                else: cur=trial
+            if cur: rows.append(cur)
+            return rows
+        for lines,translations in zip(pages,all_translations):
+            for (_,text,_),ar in zip(lines,translations):
+                en=wrap(text,'helv',11,500); shaped=get_display(arabic_reshaper.reshape(ar)); ar_rows=wrap(shaped,'helv',11,500)
+                need=len(en)*15+len(ar_rows)*17+14
+                if y+need>795: sign(page); page=new.new_page(width=595,height=842); y=45
+                for row in en: page.insert_text((45,y),row,fontname='helv',fontsize=11); y+=15
+                for row in ar_rows:
+                    w=pymupdf.get_text_length(row,fontname='helv',fontsize=11)
+                    page.insert_text((550-w,y),row,fontfile=FONT,fontname='arabic',fontsize=11,color=COLORS[color]); y+=17
+                y+=14
+            if y>700: sign(page); page=new.new_page(width=595,height=842); y=45
+            else: y+=18
+        sign(page); new.save(out,garbage=4,deflate=True); return
     for page,lines,translations in zip(doc,pages,all_translations):
         for (bbox,text,size),ar in zip(lines,translations):
             if not ar: continue
@@ -132,8 +170,38 @@ def translate_pdf(src,out):
             fs=max(4.5,min(7.5,size*0.48))
             while fs>3.5 and pymupdf.get_text_length(shaped,fontname='helv',fontsize=fs)>max(90,bbox[2]-bbox[0]):
                 fs-=0.25
-            page.insert_text((bbox[0],bbox[3]+fs*0.82),shaped,fontfile=FONT,fontname='arabic',fontsize=fs,color=(0,0,0.65))
+            page.insert_text((bbox[0],bbox[3]+fs*0.82),shaped,fontfile=FONT,fontname='arabic',fontsize=fs,color=COLORS[color])
+        sign(page)
     doc.save(out,garbage=4,deflate=True)
+
+def office_to_pdf(src,out,ext):
+    texts=[]
+    if ext=='.docx':
+        from docx import Document
+        d=Document(src); texts=[p.text.strip() for p in d.paragraphs if p.text.strip()]
+        for t in d.tables:
+            for row in t.rows: texts.append(' | '.join(c.text.strip() for c in row.cells if c.text.strip()))
+    else:
+        from pptx import Presentation
+        prs=Presentation(src)
+        for slide in prs.slides:
+            for shape in slide.shapes:
+                if hasattr(shape,'text') and shape.text.strip(): texts.extend(x.strip() for x in shape.text.splitlines() if x.strip())
+            texts.append('')
+    doc=pymupdf.open(); page=doc.new_page(width=595,height=842); y=50
+    for text in texts:
+        if not text: y+=18; continue
+        words=text.split(); rows=[]; cur=''
+        for word in words:
+            trial=(cur+' '+word).strip()
+            if pymupdf.get_text_length(trial,fontname='helv',fontsize=12)>500 and cur: rows.append(cur); cur=word
+            else: cur=trial
+        if cur: rows.append(cur)
+        for row in rows:
+            if y>790: page=doc.new_page(width=595,height=842); y=50
+            page.insert_text((45,y),row,fontname='helv',fontsize=12); y+=34
+        y+=8
+    doc.save(out)
 
 @app.get('/')
 def health(): return {'ok':True,'gemini_key':bool(os.environ.get('GEMINI_API_KEY'))}
@@ -144,27 +212,74 @@ def gemini_check():
     except Exception as e: return {'ok':False,'error':str(e)[:400]}
 
 _seen_updates=set()
-def process_document(chat,doc):
-    send(chat,'استلمت الملف، جاري الترجمة تحت كل سطر...')
+def process_job(job):
+    chat,user,doc,color,mode=job
+    send(chat,'بدأت ترجمة ملفك الآن...')
     try:
         info=requests.get(API+'/getFile',params={'file_id':doc['file_id']},timeout=30).json()
         url=f"https://api.telegram.org/file/bot{TOKEN}/{info['result']['file_path']}"
+        name=doc.get('file_name','document.pdf'); ext=os.path.splitext(name)[1].lower()
         with tempfile.TemporaryDirectory() as td:
-            src=os.path.join(td,'in.pdf'); out=os.path.join(td,doc.get('file_name','document.pdf').replace('.pdf','_TRANSLATED.pdf'))
-            open(src,'wb').write(requests.get(url,timeout=120).content)
-            translate_pdf(src,out); send_doc(chat,out)
+            raw=os.path.join(td,'in'+ext); src=os.path.join(td,'in.pdf')
+            out=os.path.join(td,os.path.splitext(name)[0]+'_TRANSLATED.pdf')
+            open(raw,'wb').write(requests.get(url,timeout=120).content)
+            if ext in ('.docx','.pptx'): office_to_pdf(raw,src,ext)
+            else: src=raw
+            translate_pdf(src,out,color,mode)
+            send_doc(chat,out)
+        if not (OWNER_ID and user==OWNER_ID): _counts[(today(),user)]=used(user)+1
+        send(chat,f"تمت الترجمة بنجاح. الملفات المتبقية لك اليوم: {remaining(user)}")
     except Exception as e:
-        send(chat,'تعذرت الترجمة: '+str(e)[:300])
+        send(chat,'تعذرت الترجمة: '+str(e)[:300]+f"\nلم تُحسب هذه المحاولة. المتبقي اليوم: {remaining(user)}")
+
+def queue_worker():
+    global _queued
+    while True:
+        job=_job_queue.get()
+        try: process_job(job)
+        finally:
+            with _queue_lock: _queued-=1
+            _job_queue.task_done()
+threading.Thread(target=queue_worker,daemon=True).start()
 
 @app.post('/webhook')
-async def webhook(req:Request,bg:BackgroundTasks):
+async def webhook(req:Request):
+    global _queued
     update=await req.json(); uid=update.get('update_id')
     if uid in _seen_updates: return {'ok':True,'duplicate':True}
     _seen_updates.add(uid)
     if len(_seen_updates)>1000: _seen_updates.clear(); _seen_updates.add(uid)
-    msg=update.get('message') or {}; chat=(msg.get('chat') or {}).get('id'); doc=msg.get('document')
-    if not chat or not doc: return {'ok':True}
-    if not (doc.get('file_name','').lower().endswith('.pdf') or doc.get('mime_type')=='application/pdf'):
-        send(chat,'أرسل ملف PDF فقط.'); return {'ok':True}
-    bg.add_task(process_document,chat,doc)
+    cb=update.get('callback_query')
+    if cb:
+        requests.post(API+'/answerCallbackQuery',data={'callback_query_id':cb['id']},timeout=30)
+        chat=cb['message']['chat']['id']; user=cb['from']['id']; data=cb.get('data','')
+        job=_pending.get(chat)
+        if not job: send(chat,'انتهت صلاحية هذا الاختيار، أعد إرسال الملف.'); return {'ok':True}
+        if data.startswith('color:'):
+            job['color']=data.split(':')[1]
+            send(chat,'هل تريد الحفاظ على تقسيم الصفحة الأصلي مع ترجمة مصغرة تحافظ على السياق، أم ترجمة أكبر وأوضح مع توسيع المسافات وتغيير التقسيم؟',
+              [[{'text':'الحفاظ على التقسيم (موصى)','callback_data':'mode:preserve'}],
+               [{'text':'ترجمة أكبر وأوضح','callback_data':'mode:expanded'}]])
+        elif data.startswith('mode:'):
+            job['mode']=data.split(':')[1]; _pending.pop(chat,None)
+            with _queue_lock:
+                _queued+=1; pos=_queued
+            _job_queue.put((chat,user,job['doc'],job['color'],job['mode']))
+            if pos>1: send(chat,f'يوجد {pos-1} عملية قبلك في قائمة الانتظار. دورك رقم {pos}، انتظر من فضلك وسنبدأ تلقائياً.')
+            else: send(chat,'أنت الأول في قائمة الانتظار، ستبدأ الترجمة الآن.')
+        return {'ok':True}
+    msg=update.get('message') or {}; chat=(msg.get('chat') or {}).get('id'); user=(msg.get('from') or {}).get('id'); doc=msg.get('document'); text=(msg.get('text') or '').strip()
+    if not chat: return {'ok':True}
+    if text.startswith('/myid'): send(chat,f'معرفك في Telegram هو: {user}'); return {'ok':True}
+    if text.startswith(('/start','/remaining')):
+        send(chat,f'أرسل ملف PDF أو DOCX أو PPTX وسأترجمه تحت كل سطر وأعيده PDF.\nالملفات المتبقية لك اليوم: {remaining(user)}'); return {'ok':True}
+    if not doc: return {'ok':True}
+    name=doc.get('file_name','').lower()
+    if not name.endswith(('.pdf','.docx','.pptx')):
+        send(chat,'أرسل ملف PDF أو DOCX أو PPTX فقط.'); return {'ok':True}
+    if not (OWNER_ID and user==OWNER_ID) and used(user)>=DAILY_LIMIT:
+        send(chat,'وصلت إلى حد 5 ملفات مترجمة اليوم. حاول غداً.'); return {'ok':True}
+    _pending[chat]={'doc':doc}
+    send(chat,f'استلمت الملف. المتبقي لك اليوم قبل الترجمة: {remaining(user)}\nاختر لون خط الترجمة:',
+      [[{'text':'أزرق','callback_data':'color:blue'},{'text':'أحمر','callback_data':'color:red'},{'text':'أسود','callback_data':'color:black'}]])
     return {'ok':True}

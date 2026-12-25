@@ -8,3 +8,5 @@ pytesseract
 Pillow
 ctranslate2
 sentencepiece
+python-docx
+python-pptx
