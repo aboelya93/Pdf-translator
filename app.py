@@ -14,11 +14,12 @@ FONT_EXPANDED='/usr/share/fonts/truetype/noto/NotoNaskhArabic-Regular.ttf'
 app=FastAPI()
 OWNER_ID=int(os.environ.get('OWNER_TELEGRAM_ID','0') or 0)
 DAILY_LIMIT=5
-_counts={}; _limits={}; _pending={}; _job_queue=queue.Queue(); _queue_lock=threading.Lock(); _queued=0
+_counts={}; _limits={}; _users={}; _admin={}; _pending={}; _job_queue=queue.Queue(); _queue_lock=threading.Lock(); _queued=0
 COLORS={'blue':(0,0,0.75),'red':(0.85,0,0),'black':(0,0,0)}
 def today(): return (datetime.now(timezone.utc)+timedelta(hours=3)).date().isoformat()
 def used(user): return _counts.get((today(),user),0)
-def limit(user): return _limits.get(user,DAILY_LIMIT)
+def limit(user): return (_users.get(user) or {}).get('limit',_limits.get(user,DAILY_LIMIT))
+def allowed(user): return bool(OWNER_ID and user==OWNER_ID) or user in _users
 def remaining(user): return 'غير محدود' if user==OWNER_ID and OWNER_ID else max(0,limit(user)-used(user))
 
 _translator=None; _sp=None; _cache={}
@@ -274,6 +275,13 @@ def queue_worker():
             _job_queue.task_done()
 threading.Thread(target=queue_worker,daemon=True).start()
 
+def panel(chat,text='لوحة تحكم البوت',rows=None):
+    base=[[{'text':'المستخدمون الحاليون','callback_data':'admin:users'}],[{'text':'إضافة مستخدم جديد','callback_data':'admin:add'}],[{'text':'تعديل مستخدم','callback_data':'admin:edit'}],[{'text':'حذف مستخدم','callback_data':'admin:delete'}],[{'text':'إغلاق','callback_data':'admin:close'}]]
+    return send(chat,text,rows or base)
+def back_rows(): return [[{'text':'رجوع','callback_data':'admin:home'},{'text':'إغلاق','callback_data':'admin:close'}]]
+def user_rows(action):
+    return [[{'text':f"{v['name']} | {uid} | {v['limit']}",'callback_data':f'admin:{action}:{uid}'}] for uid,v in _users.items()]+back_rows()
+
 @app.post('/webhook')
 async def webhook(req:Request):
     global _queued
@@ -286,6 +294,41 @@ async def webhook(req:Request):
         requests.post(API+'/answerCallbackQuery',data={'callback_query_id':cb['id']},timeout=30)
         chat=cb['message']['chat']['id']; user=cb['from']['id']; data=cb.get('data','')
         requests.post(API+'/deleteMessage',data={'chat_id':chat,'message_id':cb['message']['message_id']},timeout=30)
+        if data=='join':
+            send(chat,f'معرفك في Telegram هو: {user}')
+            send(chat,'أرسل معرفك إلى @Omar_B_Salih وانتظر الموافقة على الانضمام. بعد الموافقة سيصلك إشعار من البوت ويمكنك إرسال ملف للترجمة.')
+            return {'ok':True}
+        if data.startswith('admin:') and OWNER_ID and user==OWNER_ID:
+            parts=data.split(':'); action=parts[1]
+            if action=='close': _admin.pop(chat,None); return {'ok':True}
+            if action=='home': _admin.pop(chat,None); panel(chat); return {'ok':True}
+            if action=='users':
+                txt='لا يوجد مستخدمون مضافون بعد.' if not _users else '\n'.join(f"{v['name']} | {uid} | المحاولات اليومية: {v['limit']}" for uid,v in _users.items())
+                panel(chat,txt,back_rows()); return {'ok':True}
+            if action=='add': _admin[chat]={'step':'add_name'}; panel(chat,'اكتب اسم المستخدم الجديد:',back_rows()); return {'ok':True}
+            if action in ('edit','delete') and len(parts)==2:
+                panel(chat,'اختر المستخدم:' if _users else 'لا يوجد مستخدمون مضافون بعد.',user_rows(action)); return {'ok':True}
+            if action=='delete' and len(parts)==3:
+                target=int(parts[2]); old=_users.pop(target,None)
+                if old: send(target,'تم إيقاف استخدامك للبوت. إذا احتجت إعادة التفعيل تواصل مع @Omar_B_Salih.')
+                panel(chat,f"تم حذف {old['name'] if old else target} وإيقاف البوت عنه."); return {'ok':True}
+            if action=='edit' and len(parts)==3:
+                target=int(parts[2]); panel(chat,f"تعديل {_users[target]['name']}:",[[{'text':'الاسم','callback_data':f'admin:editname:{target}'}],[{'text':'المعرف','callback_data':f'admin:editid:{target}'}],[{'text':'عدد المحاولات','callback_data':f'admin:editlimit:{target}'}]]+back_rows()); return {'ok':True}
+            if action in ('editname','editid') and len(parts)==3:
+                _admin[chat]={'step':action,'target':int(parts[2])}; panel(chat,'اكتب الاسم الجديد:' if action=='editname' else 'اكتب المعرف الجديد:',back_rows()); return {'ok':True}
+            if action=='editlimit' and len(parts)==3:
+                target=int(parts[2]); rows=[[{'text':str(i),'callback_data':f'admin:setlimit:{target}:{i}'} for i in range(1,6)],[{'text':str(i),'callback_data':f'admin:setlimit:{target}:{i}'} for i in range(6,11)]]+back_rows()
+                panel(chat,'اختر عدد المحاولات اليومية:',rows); return {'ok':True}
+            if action=='setlimit' and len(parts)==4:
+                target=int(parts[2]); value=int(parts[3])
+                if _admin.get(chat,{}).get('step')=='add_limit':
+                    name=_admin[chat]['name']; _users[target]={'name':name,'limit':value}; _admin.pop(chat,None)
+                    send(target,'تمت الموافقة على استخدامك للبوت. يمكنك الآن إرسال ملف PDF أو DOCX أو PPTX للترجمة.')
+                    panel(chat,f'تمت إضافة {name} بعدد محاولات يومية {value}، وأُرسل له إشعار الموافقة.')
+                else:
+                    _users[target]['limit']=value; panel(chat,f"تم تغيير عدد محاولات {_users[target]['name']} إلى {value}.")
+                return {'ok':True}
+            return {'ok':True}
         if data.startswith('setlimit:') and OWNER_ID and user==OWNER_ID:
             _,target,value=data.split(':'); target=int(target); value=int(value); _limits[target]=value
             send(chat,f'تم تغيير عدد المحاولات اليومية للمستخدم {target} إلى {value}.'); return {'ok':True}
@@ -306,15 +349,29 @@ async def webhook(req:Request):
         return {'ok':True}
     msg=update.get('message') or {}; chat=(msg.get('chat') or {}).get('id'); user=(msg.get('from') or {}).get('id'); doc=msg.get('document'); text=(msg.get('text') or '').strip()
     if not chat: return {'ok':True}
-    if OWNER_ID and user==OWNER_ID and re.fullmatch(r'(?:حد|/limit)\s+\d+',text):
-        target=int(text.split()[-1])
-        requests.post(API+'/deleteMessage',data={'chat_id':chat,'message_id':msg['message_id']},timeout=30)
-        rows=[[{'text':str(i),'callback_data':f'setlimit:{target}:{i}'} for i in range(1,6)],[{'text':str(i),'callback_data':f'setlimit:{target}:{i}'} for i in range(6,11)]]
-        send(chat,f'اختر عدد المحاولات اليومية للمستخدم {target}:',rows); return {'ok':True}
+    if OWNER_ID and user==OWNER_ID and text in ('تحكم','/admin'):
+        requests.post(API+'/deleteMessage',data={'chat_id':chat,'message_id':msg['message_id']},timeout=30); panel(chat); return {'ok':True}
+    if OWNER_ID and user==OWNER_ID and chat in _admin and text:
+        st=_admin[chat]; requests.post(API+'/deleteMessage',data={'chat_id':chat,'message_id':msg['message_id']},timeout=30)
+        if st['step']=='add_name': st.update(step='add_id',name=text); panel(chat,'اكتب معرف Telegram للمستخدم:',back_rows())
+        elif st['step']=='add_id':
+            if not text.isdigit(): panel(chat,'المعرف يجب أن يكون أرقاماً فقط. اكتبه مرة أخرى:',back_rows())
+            else:
+                st.update(step='add_limit',target=int(text)); rows=[[{'text':str(i),'callback_data':f"admin:setlimit:{text}:{i}"} for i in range(1,6)],[{'text':str(i),'callback_data':f"admin:setlimit:{text}:{i}"} for i in range(6,11)]]+back_rows(); panel(chat,'اختر عدد المحاولات اليومية:',rows)
+        elif st['step']=='editname': _users[st['target']]['name']=text; _admin.pop(chat,None); panel(chat,'تم تعديل الاسم.')
+        elif st['step']=='editid':
+            if not text.isdigit(): panel(chat,'المعرف يجب أن يكون أرقاماً فقط. اكتبه مرة أخرى:',back_rows())
+            else:
+                old=st['target']; _users[int(text)]=_users.pop(old); _admin.pop(chat,None); panel(chat,'تم تعديل المعرف.')
+        return {'ok':True}
     if text.lower().strip('/') in ('myid','id','معرفي'): send(chat,f'معرفك في Telegram هو: {user}'); return {'ok':True}
     if text.startswith(('/start','/remaining')):
-        send(chat,f'أرسل ملف PDF أو DOCX أو PPTX وسأترجمه تحت كل سطر وأعيده PDF.\nالملفات المتبقية لك اليوم: {remaining(user)}'); return {'ok':True}
+        if not allowed(user): send(chat,'هذا البوت خاص بالمستخدمين المعتمدين فقط.',[[{'text':'انضمام','callback_data':'join'}]])
+        else: send(chat,f'أرسل ملف PDF أو DOCX أو PPTX وسأترجمه تحت كل سطر وأعيده PDF.\nالملفات المتبقية لك اليوم: {remaining(user)}')
+        return {'ok':True}
     if not doc: return {'ok':True}
+    if not allowed(user):
+        send(chat,'هذا البوت خاص بالمستخدمين المعتمدين فقط.',[[{'text':'انضمام','callback_data':'join'}]]); return {'ok':True}
     name=doc.get('file_name','').lower()
     if not name.endswith(('.pdf','.docx','.pptx')):
         send(chat,'أرسل ملف PDF أو DOCX أو PPTX فقط.'); return {'ok':True}
@@ -322,5 +379,5 @@ async def webhook(req:Request):
         send(chat,f'وصلت إلى حد {limit(user)} ملفات مترجمة اليوم. حاول غداً.'); return {'ok':True}
     _pending[chat]={'doc':doc}
     send(chat,f'استلمت الملف. المتبقي لك اليوم قبل الترجمة: {remaining(user)}\nاختر لون خط الترجمة:',
-      [[{'text':'أسود','callback_data':'color:black'},{'text':'أحمر','callback_data':'color:red'},{'text':'أزرق','callback_data':'color:blue'}]])
+      [[{'text':'⚫ أسود','callback_data':'color:black'},{'text':'🔴 أحمر','callback_data':'color:red'},{'text':'🔵 أزرق','callback_data':'color:blue'}]])
     return {'ok':True}
