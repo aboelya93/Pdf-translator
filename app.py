@@ -22,7 +22,7 @@ def gemini_translate(texts):
         try:
             r=requests.post('https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent',
               headers={'x-goog-api-key':key,'Content-Type':'application/json'},
-              json={'contents':[{'parts':[{'text':prompt}]}],'generationConfig':{'temperature':0.1,'responseMimeType':'application/json','thinkingConfig':{'thinkingBudget':0}}},timeout=120)
+              json={'contents':[{'parts':[{'text':prompt}]}],'generationConfig':{'temperature':0.1,'responseMimeType':'application/json'}},timeout=120)
             break
         except requests.RequestException as e:
             last=e; time.sleep(2*(attempt+1))
