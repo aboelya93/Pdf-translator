@@ -23,7 +23,8 @@ def gemini_translate(texts):
             r=requests.post('https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent',
               headers={'x-goog-api-key':key,'Content-Type':'application/json'},
               json={'contents':[{'parts':[{'text':prompt}]}],'generationConfig':{'temperature':0.1,'responseMimeType':'application/json'}},timeout=120)
-            break
+            if r.status_code not in (429,500,502,503) or attempt==3: break
+            time.sleep(5*(attempt+1))
         except requests.RequestException as e:
             last=e; time.sleep(2*(attempt+1))
     else: raise last
@@ -98,7 +99,7 @@ def translate_pdf(src,out):
         if sum(len(x[1]) for x in lines)<100:
             lines=ocr_lines(page)
         pages.append(lines)
-    with ThreadPoolExecutor(max_workers=4) as ex:
+    with ThreadPoolExecutor(max_workers=2) as ex:
         all_translations=list(ex.map(lambda lines:translate_lines([x[1] for x in lines]),pages))
     for page,lines,translations in zip(doc,pages,all_translations):
         for (bbox,text,size),ar in zip(lines,translations):
