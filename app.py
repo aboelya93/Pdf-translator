@@ -8,12 +8,24 @@ API=f'https://api.telegram.org/bot{TOKEN}'
 FONT='/usr/share/fonts/truetype/noto/NotoSansArabic-Regular.ttf'
 app=FastAPI()
 
-_cache={}
-def translate_line(text):
-    if text in _cache: return _cache[text]
-    r=requests.get('https://translate.googleapis.com/translate_a/single',params={'client':'gtx','sl':'en','tl':'ar','dt':'t','q':text},timeout=30)
-    r.raise_for_status(); ar=''.join(x[0] for x in r.json()[0] if x and x[0]).strip()
-    _cache[text]=ar; return ar
+_translator=None; _sp=None; _cache={}
+def translate_lines(texts):
+    global _translator,_sp
+    if _translator is None:
+        import ctranslate2, sentencepiece as spm
+        _sp=spm.SentencePieceProcessor(model_file='/app/model/sentencepiece.model')
+        _translator=ctranslate2.Translator('/app/model/model',device='cpu',compute_type='int8',inter_threads=1,intra_threads=1)
+    out=[None]*len(texts); todo=[]
+    for i,t in enumerate(texts):
+        if t in _cache: out[i]=_cache[t]
+        else: todo.append(i)
+    for start in range(0,len(todo),32):
+        idx=todo[start:start+32]
+        toks=[_sp.encode(texts[i],out_type=str) for i in idx]
+        results=_translator.translate_batch(toks,beam_size=2,max_decoding_length=256)
+        for i,res in zip(idx,results):
+            ar=_sp.decode(res.hypotheses[0]).strip(); _cache[texts[i]]=ar; out[i]=ar
+    return out
 
 def send(chat_id,text):
     requests.post(API+'/sendMessage',data={'chat_id':chat_id,'text':text},timeout=30)
@@ -58,8 +70,8 @@ def translate_pdf(src,out):
         lines=page_lines(page)
         if sum(len(x[1]) for x in lines)<100:
             lines=ocr_lines(page)
-        for bbox,text,size in lines:
-            ar=translate_line(text)
+        translations=translate_lines([x[1] for x in lines])
+        for (bbox,text,size),ar in zip(lines,translations):
             if not ar: continue
             shaped=get_display(arabic_reshaper.reshape(ar))
             fs=max(4.5,min(7.5,size*0.48))

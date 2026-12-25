@@ -6,3 +6,5 @@ arabic-reshaper
 python-bidi
 pytesseract
 Pillow
+ctranslate2
+sentencepiece
