@@ -32,7 +32,7 @@ def ocr_lines(page):
     pix=page.get_pixmap(matrix=pymupdf.Matrix(2,2),alpha=False)
     img=Image.frombytes('RGB',[pix.width,pix.height],pix.samples)
     data=pytesseract.image_to_data(img,lang='eng',output_type=pytesseract.Output.DICT)
-    groups={}
+    lines=[]; groups={}
     for i,text in enumerate(data['text']):
         text=text.strip()
         if not text: continue

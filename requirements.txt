@@ -1,0 +1,9 @@
+fastapi
+uvicorn
+requests
+PyMuPDF
+arabic-reshaper
+python-bidi
+pytesseract
+Pillow
+argostranslate
