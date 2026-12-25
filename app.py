@@ -82,8 +82,10 @@ def translate_lines(texts):
 def send(chat_id,text,keyboard=None):
     data={'chat_id':chat_id,'text':text}
     if keyboard: data['reply_markup']=json.dumps({'inline_keyboard':keyboard})
-    requests.post(API+'/sendMessage',data=data,timeout=30)
-def send_doc(chat_id,path,caption='تمت الترجمة تحت كل سطر\nBy: @Omar_B_Salih'):
+    r=requests.post(API+'/sendMessage',data=data,timeout=30)
+    try: return r.json()['result']['message_id']
+    except Exception: return None
+def send_doc(chat_id,path,caption='By: @Omar_B_Salih'):
     with open(path,'rb') as f:
         r=requests.post(API+'/sendDocument',data={'chat_id':chat_id,'caption':caption},files={'document':f},timeout=120)
     r.raise_for_status()
@@ -169,7 +171,8 @@ def translate_pdf(src,out,color='blue',mode='preserve'):
                 y+=6; prev=max(prev,band_bottom)
             content_bottom=prev
             for img in src_page.get_image_info(): content_bottom=max(content_bottom,img['bbox'][3])
-            for d in src_page.get_drawings(): content_bottom=max(content_bottom,d['rect'].y1)
+            for d in src_page.get_drawings():
+                if d['rect'].height<H*0.8: content_bottom=max(content_bottom,d['rect'].y1)
             content_bottom=min(H,content_bottom+4)
             if content_bottom>prev+2:
                 band_h=content_bottom-prev
@@ -232,8 +235,8 @@ def gemini_check():
 
 _seen_updates=set()
 def process_job(job):
-    chat,user,doc,color,mode=job
-    send(chat,'بدأت ترجمة ملفك الآن...')
+    chat,user,doc,color,mode,status_id=job
+    started_id=send(chat,'بدأت ترجمة ملفك الآن...')
     try:
         info=requests.get(API+'/getFile',params={'file_id':doc['file_id']},timeout=30).json()
         url=f"https://api.telegram.org/file/bot{TOKEN}/{info['result']['file_path']}"
@@ -246,9 +249,11 @@ def process_job(job):
             else: src=raw
             translate_pdf(src,out,color,mode)
             send_doc(chat,out)
+            for mid in (status_id,started_id):
+                if mid: requests.post(API+'/deleteMessage',data={'chat_id':chat,'message_id':mid},timeout=30)
         if not (OWNER_ID and user==OWNER_ID): _counts[(today(),user)]=used(user)+1
         send(chat,f"تمت الترجمة بنجاح. الملفات المتبقية لك اليوم: {remaining(user)}")
-        send(chat,'ملاحظة: إذا أرسلت ملفاً جديداً، انتظر قليلاً حتى يؤكد البوت استلامه ولا ترسل نسخة أخرى؛ فقد تكون الخدمة نائمة وتحتاج وقتاً للاستيقاظ.')
+        send(chat,'🔴 ملاحظة: إذا أرسلت ملفاً جديداً، انتظر قليلاً حتى يؤكد البوت استلامه ولا ترسل نسخة أخرى؛')
     except Exception as e:
         send(chat,'تعذرت الترجمة: '+str(e)[:300]+f"\nلم تُحسب هذه المحاولة. المتبقي اليوم: {remaining(user)}")
 
@@ -288,9 +293,9 @@ async def webhook(req:Request):
             job['mode']=data.split(':')[1]; _pending.pop(chat,None)
             with _queue_lock:
                 _queued+=1; pos=_queued
-            _job_queue.put((chat,user,job['doc'],job['color'],job['mode']))
-            if pos>1: send(chat,f'يوجد {pos-1} عملية قبلك في قائمة الانتظار. دورك رقم {pos}، انتظر من فضلك وسنبدأ تلقائياً.')
-            else: send(chat,'أنت الأول في قائمة الانتظار، ستبدأ الترجمة الآن.')
+            if pos>1: status_id=send(chat,f'يوجد {pos-1} عملية قبلك في قائمة الانتظار. دورك رقم {pos}، انتظر من فضلك وسنبدأ تلقائياً.')
+            else: status_id=send(chat,'أنت الأول في قائمة الانتظار، ستبدأ الترجمة الآن.')
+            _job_queue.put((chat,user,job['doc'],job['color'],job['mode'],status_id))
         return {'ok':True}
     msg=update.get('message') or {}; chat=(msg.get('chat') or {}).get('id'); user=(msg.get('from') or {}).get('id'); doc=msg.get('document'); text=(msg.get('text') or '').strip()
     if not chat: return {'ok':True}
