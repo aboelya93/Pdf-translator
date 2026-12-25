@@ -1,15 +1,36 @@
-import os, re, tempfile, requests
+import os, re, tempfile, requests, json
 from fastapi import FastAPI, Request
 import pymupdf, arabic_reshaper
 from bidi.algorithm import get_display
 
 TOKEN=os.environ['BOT_TOKEN']
 API=f'https://api.telegram.org/bot{TOKEN}'
-FONT='/usr/share/fonts/truetype/noto/NotoSansArabic-Regular.ttf'
+FONT='/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf'
 app=FastAPI()
 
 _translator=None; _sp=None; _cache={}
+def gemini_translate(texts):
+    key=os.environ.get('GEMINI_API_KEY')
+    if not key: return None
+    prompt=('Translate these English PDF lines into accurate scientific Arabic. '
+      'Use the surrounding lines as context so the Arabic reads continuously. '
+      'Return ONLY a JSON array of strings with exactly the same number and order of lines. '
+      'Keep DNA, RNA, numbers and units unchanged. Do not add explanations.\n'+json.dumps(texts,ensure_ascii=False))
+    r=requests.post('https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash-lite:generateContent',
+      headers={'x-goog-api-key':key,'Content-Type':'application/json'},
+      json={'contents':[{'parts':[{'text':prompt}]}],'generationConfig':{'temperature':0.1,'responseMimeType':'application/json'}},timeout=120)
+    r.raise_for_status()
+    text=r.json()['candidates'][0]['content']['parts'][0]['text']
+    out=json.loads(text)
+    if not isinstance(out,list) or len(out)!=len(texts): raise ValueError('Gemini line count mismatch')
+    return [str(x).strip() for x in out]
+
 def translate_lines(texts):
+    try:
+        out=gemini_translate(texts)
+        if out: return out
+    except Exception:
+        pass
     global _translator,_sp
     if _translator is None:
         import ctranslate2, sentencepiece as spm
