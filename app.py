@@ -127,8 +127,8 @@ def ocr_lines(page):
     return lines
 
 def sign(page):
-    text='By: Omar Abo Elya'; w=pymupdf.get_text_length(text,fontname='helv',fontsize=9)
-    page.insert_text(((page.rect.width-w)/2,page.rect.height-18),text,fontname='helv',fontsize=9,color=(1,0,0))
+    text='By: Omar Abo Elya'; w=pymupdf.get_text_length(text,fontname='helv',fontsize=7)
+    page.insert_text(((page.rect.width-w)/2,page.rect.height-18),text,fontname='helv',fontsize=7,color=(1,0,0))
 
 def translate_pdf(src,out,color='blue',mode='preserve'):
     doc=pymupdf.open(src)
@@ -141,28 +141,37 @@ def translate_pdf(src,out,color='blue',mode='preserve'):
     with ThreadPoolExecutor(max_workers=2) as ex:
         all_translations=list(ex.map(lambda lines:translate_lines([x[1] for x in lines]),pages))
     if mode=='expanded':
-        new=pymupdf.open(); page=new.new_page(width=595,height=842); y=45
-        def wrap(text,font,fs,width):
-            words=text.split(); rows=[]; cur=''
-            for word in words:
-                trial=(cur+' '+word).strip()
-                if pymupdf.get_text_length(trial,fontname=font,fontsize=fs)>width and cur: rows.append(cur); cur=word
-                else: cur=trial
-            if cur: rows.append(cur)
-            return rows
-        for lines,translations in zip(pages,all_translations):
-            for (_,text,_),ar in zip(lines,translations):
-                en=wrap(text,'helv',11,500); shaped=get_display(arabic_reshaper.reshape(ar)); ar_rows=wrap(shaped,'helv',11,500)
-                need=len(en)*15+len(ar_rows)*17+14
-                if y+need>795: sign(page); page=new.new_page(width=595,height=842); y=45
-                for row in en: page.insert_text((45,y),row,fontname='helv',fontsize=11); y+=15
-                for row in ar_rows:
-                    w=pymupdf.get_text_length(row,fontname='helv',fontsize=11)
-                    page.insert_text((550-w,y),row,fontfile=FONT,fontname='arabic',fontsize=11,color=COLORS[color]); y+=17
-                y+=14
-            if y>700: sign(page); page=new.new_page(width=595,height=842); y=45
-            else: y+=18
-        sign(page); new.save(out,garbage=4,deflate=True); return
+        new=pymupdf.open(); arabic_font=pymupdf.Font(fontfile=FONT)
+        for pno,(lines,translations) in enumerate(zip(pages,all_translations)):
+            src_page=doc[pno]; W,H=src_page.rect.width,src_page.rect.height
+            page=new.new_page(width=W,height=H); y=35; prev=0
+            items=sorted(zip(lines,translations),key=lambda x:x[0][0][1])
+            def wrap_ar(text):
+                words=text.split(); rows=[]; cur=''
+                for word in words:
+                    trial=(cur+' '+word).strip()
+                    if arabic_font.text_length(get_display(arabic_reshaper.reshape(trial)),fontsize=10.5)>W-90 and cur:
+                        rows.append(cur); cur=word
+                    else: cur=trial
+                if cur: rows.append(cur)
+                return rows
+            for (bbox,text,size),ar in items:
+                band_top=min(prev,bbox[1]); band_bottom=max(bbox[3]+2,band_top+1); band_h=band_bottom-band_top
+                rows=wrap_ar(ar); need=band_h+len(rows)*15+8
+                if y+need>H-35:
+                    sign(page); page=new.new_page(width=W,height=H); y=35
+                page.show_pdf_page(pymupdf.Rect(0,y,W,y+band_h),doc,pno,clip=pymupdf.Rect(0,band_top,W,band_bottom))
+                y+=band_h+12
+                for row in rows:
+                    shaped=get_display(arabic_reshaper.reshape(row)); w=arabic_font.text_length(shaped,fontsize=10.5)
+                    page.insert_text((W-45-w,y),shaped,fontfile=FONT,fontname='arabic',fontsize=10.5,color=COLORS[color]); y+=15
+                y+=6; prev=max(prev,band_bottom)
+            if prev<H:
+                band_h=H-prev
+                if y+band_h>H-35: sign(page); page=new.new_page(width=W,height=H); y=35
+                page.show_pdf_page(pymupdf.Rect(0,y,W,y+band_h),doc,pno,clip=pymupdf.Rect(0,prev,W,H))
+            sign(page)
+        new.save(out,garbage=4,deflate=True); return
     for page,lines,translations in zip(doc,pages,all_translations):
         for (bbox,text,size),ar in zip(lines,translations):
             if not ar: continue
@@ -258,6 +267,7 @@ async def webhook(req:Request):
     if cb:
         requests.post(API+'/answerCallbackQuery',data={'callback_query_id':cb['id']},timeout=30)
         chat=cb['message']['chat']['id']; user=cb['from']['id']; data=cb.get('data','')
+        requests.post(API+'/deleteMessage',data={'chat_id':chat,'message_id':cb['message']['message_id']},timeout=30)
         job=_pending.get(chat)
         if not job: send(chat,'انتهت صلاحية هذا الاختيار، أعد إرسال الملف.'); return {'ok':True}
         if data.startswith('color:'):
