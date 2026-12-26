@@ -1,6 +1,6 @@
 import os, re, tempfile, requests, json, time, queue, subprocess, shutil
 from datetime import datetime, timedelta, timezone
-from concurrent.futures import ThreadPoolExecutor, as_completed
+from concurrent.futures import ThreadPoolExecutor
 import threading
 _gemini_lock=threading.Lock(); _last_gemini=0
 from fastapi import FastAPI, Request, BackgroundTasks
@@ -47,14 +47,12 @@ def load_users():
 def remaining(user): return 'غير محدود' if user==OWNER_ID and OWNER_ID else max(0,limit(user)-used(user))
 
 _translator=None; _sp=None; _cache={}
-def gemini_translate(texts,_retry=0,progress=None):
+def gemini_translate(texts,_retry=0):
     key=os.environ.get('GEMINI_API_KEY')
     if not key: return None
     if len(texts)>40:
         out=[]
-        for i in range(0,len(texts),40):
-            out.extend(gemini_translate(texts[i:i+40]))
-            if progress: progress(min(40,len(texts)-i))
+        for i in range(0,len(texts),40): out.extend(gemini_translate(texts[i:i+40]))
         return out
     prompt=('Translate these English PDF lines into accurate scientific Arabic. '
       'Use the surrounding lines as context so the Arabic reads continuously. '
@@ -87,8 +85,8 @@ def gemini_translate(texts,_retry=0,progress=None):
         raise ValueError('Gemini line count mismatch')
     return [str(x).strip() for x in out]
 
-def translate_lines(texts,progress=None):
-    out=gemini_translate(texts,progress=progress)
+def translate_lines(texts):
+    out=gemini_translate(texts)
     if out: return out
     global _translator,_sp
     if _translator is None:
@@ -168,7 +166,7 @@ def insert_mixed(page,x,y,shaped,fontsize,color):
         x+=pymupdf.Font(fontfile=f).text_length(seg,fontsize=fontsize)
     return x
 
-def translate_pdf(src,out,color='blue',mode='preserve',progress=None):
+def translate_pdf(src,out,color='blue',mode='preserve'):
     doc=pymupdf.open(src)
     pages=[]
     for page in doc:
@@ -176,15 +174,8 @@ def translate_pdf(src,out,color='blue',mode='preserve',progress=None):
         if sum(len(x[1]) for x in lines)<100:
             lines=ocr_lines(page)
         pages.append(lines)
-    all_translations=[None]*len(pages); total_lines=max(1,sum(len(lines) for lines in pages)); done_lines=[0]; done_lock=threading.Lock()
-    def line_progress(n):
-        with done_lock:
-            done_lines[0]+=n; pct=min(95,round(done_lines[0]*100/total_lines))
-        if progress: progress(pct)
     with ThreadPoolExecutor(max_workers=2) as ex:
-        futures={ex.submit(translate_lines,[x[1] for x in lines],line_progress):i for i,lines in enumerate(pages)}
-        for fut in as_completed(futures):
-            all_translations[futures[fut]]=fut.result()
+        all_translations=list(ex.map(lambda lines:translate_lines([x[1] for x in lines]),pages))
     if mode=='expanded':
         new=pymupdf.open(); arabic_font=pymupdf.Font(fontfile=FONT_EXPANDED); page=None; y=35
         for pno,(lines,translations) in enumerate(zip(pages,all_translations)):
@@ -255,9 +246,7 @@ def gemini_check():
 _seen_updates=set()
 def process_job(job):
     chat,user,doc,color,mode,status_id=job
-    started_id=send(chat,'بدأت ترجمة ملفك الآن... 0%')
-    def progress(pct):
-        if started_id: requests.post(API+'/editMessageText',data={'chat_id':chat,'message_id':started_id,'text':f'جارٍ ترجمة ملفك... {pct}%'},timeout=30)
+    started_id=send(chat,'بدأت ترجمة ملفك الآن...')
     try:
         info=requests.get(API+'/getFile',params={'file_id':doc['file_id']},timeout=30).json()
         url=f"https://api.telegram.org/file/bot{TOKEN}/{info['result']['file_path']}"
@@ -268,7 +257,7 @@ def process_job(job):
             open(raw,'wb').write(requests.get(url,timeout=120).content)
             if ext in ('.docx','.pptx'): office_to_pdf(raw,src,ext)
             else: src=raw
-            translate_pdf(src,out,color,mode,progress); progress(100)
+            translate_pdf(src,out,color,mode)
             send_doc(chat,out)
             for mid in (status_id,started_id):
                 if mid: requests.post(API+'/deleteMessage',data={'chat_id':chat,'message_id':mid},timeout=30)
