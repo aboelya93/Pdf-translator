@@ -166,7 +166,7 @@ def insert_mixed(page,x,y,shaped,fontsize,color):
         x+=pymupdf.Font(fontfile=f).text_length(seg,fontsize=fontsize)
     return x
 
-def translate_pdf(src,out,color='blue',mode='preserve'):
+def translate_pdf(src,out,color='blue',mode='preserve',progress=None):
     doc=pymupdf.open(src)
     pages=[]
     for page in doc:
@@ -174,8 +174,12 @@ def translate_pdf(src,out,color='blue',mode='preserve'):
         if sum(len(x[1]) for x in lines)<100:
             lines=ocr_lines(page)
         pages.append(lines)
+    all_translations=[None]*len(pages); done=0
     with ThreadPoolExecutor(max_workers=2) as ex:
-        all_translations=list(ex.map(lambda lines:translate_lines([x[1] for x in lines]),pages))
+        futures={ex.submit(translate_lines,[x[1] for x in lines]):i for i,lines in enumerate(pages)}
+        for fut in __import__('concurrent.futures').as_completed(futures):
+            all_translations[futures[fut]]=fut.result(); done+=1
+            if progress: progress(min(95,round(done*100/max(1,len(pages)))) )
     if mode=='expanded':
         new=pymupdf.open(); arabic_font=pymupdf.Font(fontfile=FONT_EXPANDED); page=None; y=35
         for pno,(lines,translations) in enumerate(zip(pages,all_translations)):
@@ -246,7 +250,9 @@ def gemini_check():
 _seen_updates=set()
 def process_job(job):
     chat,user,doc,color,mode,status_id=job
-    started_id=send(chat,'بدأت ترجمة ملفك الآن...')
+    started_id=send(chat,'بدأت ترجمة ملفك الآن... 0%')
+    def progress(pct):
+        if started_id: requests.post(API+'/editMessageText',data={'chat_id':chat,'message_id':started_id,'text':f'جارٍ ترجمة ملفك... {pct}%'},timeout=30)
     try:
         info=requests.get(API+'/getFile',params={'file_id':doc['file_id']},timeout=30).json()
         url=f"https://api.telegram.org/file/bot{TOKEN}/{info['result']['file_path']}"
@@ -257,7 +263,7 @@ def process_job(job):
             open(raw,'wb').write(requests.get(url,timeout=120).content)
             if ext in ('.docx','.pptx'): office_to_pdf(raw,src,ext)
             else: src=raw
-            translate_pdf(src,out,color,mode)
+            translate_pdf(src,out,color,mode,progress); progress(100)
             send_doc(chat,out)
             for mid in (status_id,started_id):
                 if mid: requests.post(API+'/deleteMessage',data={'chat_id':chat,'message_id':mid},timeout=30)
