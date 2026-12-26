@@ -48,8 +48,8 @@ def remaining(user): return 'غير محدود' if user==OWNER_ID and OWNER_ID e
 
 _translator=None; _sp=None; _cache={}
 def gemini_translate(texts,_retry=0):
-    key=os.environ.get('GEMINI_API_KEY')
-    if not key: return None
+    keys=[os.environ.get('GEMINI_API_KEY'),os.environ.get('GEMINI_API_KEY_2')]; keys=[k for k in keys if k]
+    if not keys: return None
     if len(texts)>40:
         out=[]
         for i in range(0,len(texts),40): out.extend(gemini_translate(texts[i:i+40]))
@@ -65,8 +65,9 @@ def gemini_translate(texts,_retry=0):
         _last_gemini=time.time()
     last=None
     models=['gemini-3.5-flash-lite','gemini-2.5-flash','gemini-2.0-flash-lite']
-    for model in models:
-     for attempt in range(4):
+    for key in keys:
+     for model in models:
+      for attempt in range(4):
         try:
             r=requests.post(f'https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent',
               headers={'x-goog-api-key':key,'Content-Type':'application/json'},
@@ -75,7 +76,8 @@ def gemini_translate(texts,_retry=0):
             time.sleep(5*(attempt+1))
         except requests.RequestException as e:
             last=e; time.sleep(2*(attempt+1))
-     else: raise last
+      else: raise last
+      if r.status_code!=429: break
      if r.status_code!=429: break
     if r.status_code!=200: raise RuntimeError(f'Gemini {r.status_code}: {r.text[:250]}')
     text=r.json()['candidates'][0]['content']['parts'][0]['text']
