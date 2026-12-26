@@ -174,6 +174,7 @@ def sign(page):
     page.insert_text(((page.rect.width-w)/2,page.rect.height-18),text,fontname='helv',fontsize=7,color=(1,0,0))
 
 def insert_mixed(page,x,y,shaped,fontsize,color):
+    shaped=''.join('✓' if 0xE000<=ord(c)<=0xF8FF or c=='\ufffd' else c for c in shaped)
     for seg in re.findall(r'[\u0600-\u06ff\ufb50-\ufdff\ufe70-\ufeff]+|[^\u0600-\u06ff\ufb50-\ufdff\ufe70-\ufeff]+',shaped):
         latin=not re.match(r'[\u0600-\u06ff\ufb50-\ufdff\ufe70-\ufeff]',seg); f=FONT if latin else FONT_EXPANDED
         page.insert_text((x,y),seg,fontfile=f,fontname='latin' if latin else 'arabic',fontsize=fontsize,color=color)
