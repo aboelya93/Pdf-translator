@@ -60,7 +60,7 @@ def gemini_translate(texts,_retry=0):
       'Keep DNA, RNA, numbers and units unchanged. Do not add explanations.\n'+json.dumps(texts,ensure_ascii=False))
     global _last_gemini
     with _gemini_lock:
-        wait=4-(time.time()-_last_gemini)
+        wait=1.5-(time.time()-_last_gemini)
         if wait>0: time.sleep(wait)
         _last_gemini=time.time()
     last=None
