@@ -338,9 +338,9 @@ async def webhook(req:Request):
         if not job: send(chat,'انتهت صلاحية هذا الاختيار، أعد إرسال الملف.'); return {'ok':True}
         if data.startswith('color:'):
             job['color']=data.split(':')[1]
-            send(chat,'هل تريد الحفاظ على تقسيم الصفحة الأصلي مع ترجمة مصغرة تحافظ على السياق، أم ترجمة أكبر وأوضح مع توسيع المسافات وتغيير التقسيم؟',
-              [[{'text':'⭐ الحفاظ على التقسيم','callback_data':'mode:preserve'}],
-               [{'text':'ترجمة أكبر وأوضح','callback_data':'mode:expanded'}],[{'text':'إلغاء','callback_data':'cancel'}]])
+            send(chat,'هل تريد الحفاظ على تقسيم الصفحة الأصلي مع ترجمة مصغرة تحافظ على السياق، أم توسيع الصفحات وكتابة أكبر مع توسيع المسافات وتغيير التقسيم؟',
+              [[{'text':'الحفاظ على التنسيق الأصلي ⭐','callback_data':'mode:preserve'}],
+               [{'text':'توسيع الصفحات وكتابة أكبر','callback_data':'mode:expanded'}],[{'text':'إلغاء','callback_data':'cancel'}]])
         elif data.startswith('mode:'):
             job['mode']=data.split(':')[1]; _pending.pop(chat,None)
             with _queue_lock:
