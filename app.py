@@ -246,7 +246,7 @@ def gemini_check():
 _seen_updates=set()
 def process_job(job):
     chat,user,doc,color,mode,status_id=job
-    started_id=send(chat,'بدأت ترجمة ملفك الآن...')
+    started_id=send(chat,'⏳ بدأت ترجمة ملفك الآن.. يرجى الانتظار..')
     try:
         info=requests.get(API+'/getFile',params={'file_id':doc['file_id']},timeout=30).json()
         url=f"https://api.telegram.org/file/bot{TOKEN}/{info['result']['file_path']}"
@@ -262,6 +262,7 @@ def process_job(job):
             for mid in (status_id,started_id):
                 if mid: requests.post(API+'/deleteMessage',data={'chat_id':chat,'message_id':mid},timeout=30)
         if not (OWNER_ID and user==OWNER_ID): _counts[(today(),user)]=used(user)+1
+        if user in _users: _users[user]['total']=_users[user].get('total',0)+1; save_users()
         send(chat,f"تمت الترجمة بنجاح. الملفات المتبقية لك اليوم: {remaining(user)}")
         send(chat,'🔴 ملاحظة: إذا أرسلت ملفاً جديداً، انتظر قليلاً حتى يؤكد البوت استلامه ولا ترسل نسخة أخرى؛')
     except Exception as e:
@@ -304,7 +305,7 @@ async def webhook(req:Request):
             if action=='close': _admin.pop(chat,None); return {'ok':True}
             if action=='home': _admin.pop(chat,None); panel(chat); return {'ok':True}
             if action=='users':
-                txt='لا يوجد مستخدمون مضافون بعد.' if not _users else '\n'.join(f"{v['name']} | {uid} | المحاولات اليومية: {v['limit']}" for uid,v in _users.items())
+                txt='لا يوجد مستخدمون مضافون بعد.' if not _users else '\n'.join(f"{v['name']} | {uid} | المحاولات اليومية: {v['limit']} | ترجم اليوم: {used(uid)} | مجموع ما ترجم: {v.get('total',0)}" for uid,v in _users.items())
                 panel(chat,txt,back_rows()); return {'ok':True}
             if action=='add': _admin[chat]={'step':'add_name'}; _admin[chat]['prompt_id']=panel(chat,'اكتب اسم المستخدم الجديد:',back_rows()); return {'ok':True}
             if action in ('edit','delete') and len(parts)==2:
