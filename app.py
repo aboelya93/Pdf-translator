@@ -284,7 +284,7 @@ def process_job(job):
         send(chat,'🔴 ملاحظة: إذا أرسلت ملفاً جديداً، انتظر قليلاً حتى يؤكد البوت استلامه ولا ترسل نسخة أخرى؛')
     except Exception as e:
         if STORAGE_CHAT_ID: send(STORAGE_CHAT_ID,'خطأ ترجمة\nالمستخدم: '+str(user)+'\nالملف: '+str(doc.get('file_name',''))+'\nالخطأ: '+str(e)[:1000])
-        send(chat,'هنالك صيانة مؤقتة في النظام، يرجى المحاولة بعد 10 دقائق.'+f"\nلم تُحسب هذه المحاولة. المتبقي اليوم: {remaining(user)}")
+        send(chat,'هنالك صيانة مؤقتة في النظام، يرجى المحاولة بعد 10 دقائق.\nللتواصل عند الحاجة: @Omar_B_Salih'+f"\nلم تُحسب هذه المحاولة. المتبقي اليوم: {remaining(user)}")
 
 def queue_worker():
     global _queued
