@@ -1,6 +1,6 @@
 import os, re, tempfile, requests, json, time, queue, subprocess, shutil
 from datetime import datetime, timedelta, timezone
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import ThreadPoolExecutor, as_completed
 import threading
 _gemini_lock=threading.Lock(); _last_gemini=0
 from fastapi import FastAPI, Request, BackgroundTasks
@@ -183,7 +183,7 @@ def translate_pdf(src,out,color='blue',mode='preserve',progress=None):
         if progress: progress(pct)
     with ThreadPoolExecutor(max_workers=2) as ex:
         futures={ex.submit(translate_lines,[x[1] for x in lines],line_progress):i for i,lines in enumerate(pages)}
-        for fut in __import__('concurrent.futures').as_completed(futures):
+        for fut in as_completed(futures):
             all_translations[futures[fut]]=fut.result()
     if mode=='expanded':
         new=pymupdf.open(); arabic_font=pymupdf.Font(fontfile=FONT_EXPANDED); page=None; y=35
