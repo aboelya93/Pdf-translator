@@ -256,6 +256,13 @@ def setup_webhook():
 @app.get('/')
 def health(): return {'ok':True,'gemini_key':bool(os.environ.get('GEMINI_API_KEY'))}
 
+@app.get('/telegram-check')
+def telegram_check():
+    try:
+        me=requests.get(API+'/getMe',timeout=30).json()
+        wh=requests.get(API+'/getWebhookInfo',timeout=30).json()
+        return {'ok':me.get('ok'),'username':me.get('result',{}).get('username'),'webhook':wh.get('result',{})}
+    except Exception as e: return {'ok':False,'error':str(e)}
 @app.get('/gemini-check')
 def gemini_check():
     try: return {'ok':True,'result':gemini_translate(['Viruses are obligate cellular parasites.'])}
