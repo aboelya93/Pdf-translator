@@ -46,7 +46,7 @@ def load_users():
     except Exception: pass
 def remaining(user): return 'غير محدود' if user==OWNER_ID and OWNER_ID else max(0,limit(user)-used(user))
 
-_translator=None; _sp=None; _cache={}
+_translator=None; _sp=None; _cache={}; _key_index=0
 def gemini_translate(texts,_retry=0):
     keys=[os.environ.get('GEMINI_API_KEY'),os.environ.get('GEMINI_API_KEY_2'),os.environ.get('GEMINI_API_KEY_3')]; keys=[k for k in keys if k]
     if not keys: return None
@@ -65,20 +65,23 @@ def gemini_translate(texts,_retry=0):
         _last_gemini=time.time()
     last=None
     models=['gemini-3.5-flash-lite']
-    for key in keys:
+    global _key_index
+    for key_offset in range(len(keys)):
+     key=keys[(_key_index+key_offset)%len(keys)]
      for model in models:
       for attempt in range(4):
         try:
             r=requests.post(f'https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent',
               headers={'x-goog-api-key':key,'Content-Type':'application/json'},
               json={'contents':[{'parts':[{'text':prompt}]}],'generationConfig':{'temperature':0.1,'responseMimeType':'application/json'}},timeout=120)
-            if r.status_code not in (429,500,502,503) or attempt==3: break
+            if r.status_code==429 or r.status_code not in (500,502,503) or attempt==3: break
             time.sleep(5*(attempt+1))
         except requests.RequestException as e:
             last=e; time.sleep(2*(attempt+1))
       else: raise last
       if r.status_code!=429: break
-     if r.status_code!=429: break
+     if r.status_code!=429:
+        _key_index=(_key_index+key_offset)%len(keys); break
     if r.status_code!=200: raise RuntimeError(f'Gemini {r.status_code}: {r.text[:250]}')
     text=r.json()['candidates'][0]['content']['parts'][0]['text']
     try: out=json.loads(text)
