@@ -81,7 +81,13 @@ def gemini_translate(texts,_retry=0):
      if r.status_code!=429: break
     if r.status_code!=200: raise RuntimeError(f'Gemini {r.status_code}: {r.text[:250]}')
     text=r.json()['candidates'][0]['content']['parts'][0]['text']
-    out=json.loads(text)
+    try: out=json.loads(text)
+    except Exception:
+        if _retry<2: return gemini_translate(texts,_retry+1)
+        if len(texts)>1:
+            mid=len(texts)//2
+            return gemini_translate(texts[:mid])+gemini_translate(texts[mid:])
+        raise
     if not isinstance(out,list) or len(out)!=len(texts):
         if _retry<1: return gemini_translate(texts,_retry+1)
         if len(texts)>1:
