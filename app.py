@@ -64,7 +64,7 @@ def gemini_translate(texts,_retry=0):
         if wait>0: time.sleep(wait)
         _last_gemini=time.time()
     last=None
-    models=['gemini-3.5-flash-lite','gemini-2.5-flash','gemini-2.0-flash-lite']
+    models=['gemini-3.5-flash-lite']
     for key in keys:
      for model in models:
       for attempt in range(4):
