@@ -48,7 +48,7 @@ def remaining(user): return 'غير محدود' if user==OWNER_ID and OWNER_ID e
 
 _translator=None; _sp=None; _cache={}
 def gemini_translate(texts,_retry=0):
-    keys=[os.environ.get('GEMINI_API_KEY'),os.environ.get('GEMINI_API_KEY_2')]; keys=[k for k in keys if k]
+    keys=[os.environ.get('GEMINI_API_KEY'),os.environ.get('GEMINI_API_KEY_2'),os.environ.get('GEMINI_API_KEY_3')]; keys=[k for k in keys if k]
     if not keys: return None
     if len(texts)>40:
         out=[]
