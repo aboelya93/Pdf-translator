@@ -64,16 +64,19 @@ def gemini_translate(texts,_retry=0):
         if wait>0: time.sleep(wait)
         _last_gemini=time.time()
     last=None
-    for attempt in range(4):
+    models=['gemini-3.5-flash-lite','gemini-2.5-flash','gemini-2.0-flash-lite']
+    for model in models:
+     for attempt in range(4):
         try:
-            r=requests.post('https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent',
+            r=requests.post(f'https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent',
               headers={'x-goog-api-key':key,'Content-Type':'application/json'},
               json={'contents':[{'parts':[{'text':prompt}]}],'generationConfig':{'temperature':0.1,'responseMimeType':'application/json'}},timeout=120)
             if r.status_code not in (429,500,502,503) or attempt==3: break
             time.sleep(5*(attempt+1))
         except requests.RequestException as e:
             last=e; time.sleep(2*(attempt+1))
-    else: raise last
+     else: raise last
+     if r.status_code!=429: break
     if r.status_code!=200: raise RuntimeError(f'Gemini {r.status_code}: {r.text[:250]}')
     text=r.json()['candidates'][0]['content']['parts'][0]['text']
     out=json.loads(text)
