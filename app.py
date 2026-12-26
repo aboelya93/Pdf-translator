@@ -219,6 +219,8 @@ def translate_pdf(src,out,color='blue',mode='preserve'):
             fs=max(4.5,min(7.5,size*0.48))
             while fs>3.5 and pymupdf.get_text_length(shaped,fontname='helv',fontsize=fs)>max(90,bbox[2]-bbox[0]):
                 fs-=0.25
+            tw=pymupdf.get_text_length(shaped,fontname='helv',fontsize=fs)
+            page.draw_rect(pymupdf.Rect(bbox[0]-1,bbox[3]-fs*0.15,bbox[0]+tw+2,bbox[3]+fs*1.05),color=(1,1,1),fill=(1,1,1))
             insert_mixed(page,bbox[0],bbox[3]+fs*0.82,shaped,fs,COLORS[color])
         sign(page)
     doc.save(out,garbage=4,deflate=True)
