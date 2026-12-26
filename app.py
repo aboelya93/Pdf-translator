@@ -47,12 +47,14 @@ def load_users():
 def remaining(user): return 'غير محدود' if user==OWNER_ID and OWNER_ID else max(0,limit(user)-used(user))
 
 _translator=None; _sp=None; _cache={}
-def gemini_translate(texts,_retry=0):
+def gemini_translate(texts,_retry=0,progress=None):
     key=os.environ.get('GEMINI_API_KEY')
     if not key: return None
     if len(texts)>40:
         out=[]
-        for i in range(0,len(texts),40): out.extend(gemini_translate(texts[i:i+40]))
+        for i in range(0,len(texts),40):
+            out.extend(gemini_translate(texts[i:i+40]))
+            if progress: progress(min(len(texts),i+40))
         return out
     prompt=('Translate these English PDF lines into accurate scientific Arabic. '
       'Use the surrounding lines as context so the Arabic reads continuously. '
@@ -85,8 +87,8 @@ def gemini_translate(texts,_retry=0):
         raise ValueError('Gemini line count mismatch')
     return [str(x).strip() for x in out]
 
-def translate_lines(texts):
-    out=gemini_translate(texts)
+def translate_lines(texts,progress=None):
+    out=gemini_translate(texts,progress=progress)
     if out: return out
     global _translator,_sp
     if _translator is None:
@@ -174,12 +176,15 @@ def translate_pdf(src,out,color='blue',mode='preserve',progress=None):
         if sum(len(x[1]) for x in lines)<100:
             lines=ocr_lines(page)
         pages.append(lines)
-    all_translations=[None]*len(pages); done=0
+    all_translations=[None]*len(pages); total_lines=max(1,sum(len(lines) for lines in pages)); done_lines=[0]; done_lock=threading.Lock()
+    def line_progress(n):
+        with done_lock:
+            done_lines[0]+=n; pct=min(95,round(done_lines[0]*100/total_lines))
+        if progress: progress(pct)
     with ThreadPoolExecutor(max_workers=2) as ex:
-        futures={ex.submit(translate_lines,[x[1] for x in lines]):i for i,lines in enumerate(pages)}
+        futures={ex.submit(translate_lines,[x[1] for x in lines],line_progress):i for i,lines in enumerate(pages)}
         for fut in __import__('concurrent.futures').as_completed(futures):
-            all_translations[futures[fut]]=fut.result(); done+=1
-            if progress: progress(min(95,round(done*100/max(1,len(pages)))) )
+            all_translations[futures[fut]]=fut.result()
     if mode=='expanded':
         new=pymupdf.open(); arabic_font=pymupdf.Font(fontfile=FONT_EXPANDED); page=None; y=35
         for pno,(lines,translations) in enumerate(zip(pages,all_translations)):
