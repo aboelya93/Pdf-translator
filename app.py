@@ -263,7 +263,7 @@ def gemini_check():
 _seen_updates=set()
 def process_job(job):
     chat,user,doc,color,mode,status_id=job
-    started_id=send(chat,'⏳ بدأت ترجمة ملفك الآن.. يرجى الانتظار..')
+    started_id=send(chat,'بدأت ترجمة ملفك الآن.. يرجى الانتظار.. ⏳\nالترجمة قد تستغرق بعض الوقت')
     try:
         info=requests.get(API+'/getFile',params={'file_id':doc['file_id']},timeout=30).json()
         url=f"https://api.telegram.org/file/bot{TOKEN}/{info['result']['file_path']}"
