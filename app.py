@@ -249,7 +249,8 @@ def office_to_pdf(src,out,ext):
 def setup_webhook():
     load_users()
     base=os.environ.get('RENDER_EXTERNAL_URL','https://pdf-translator-juc1.onrender.com')
-    requests.post(API+'/setWebhook',data={'url':base+'/webhook','allowed_updates':json.dumps(['message','callback_query'])},timeout=30)
+    try: requests.post(API+'/setWebhook',data={'url':base+'/webhook','allowed_updates':json.dumps(['message','callback_query'])},timeout=30)
+    except Exception: pass
 
 @app.get('/')
 def health(): return {'ok':True,'gemini_key':bool(os.environ.get('GEMINI_API_KEY'))}
