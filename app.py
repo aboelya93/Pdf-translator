@@ -54,7 +54,7 @@ def gemini_translate(texts,_retry=0,progress=None):
         out=[]
         for i in range(0,len(texts),40):
             out.extend(gemini_translate(texts[i:i+40]))
-            if progress: progress(min(len(texts),i+40))
+            if progress: progress(min(40,len(texts)-i))
         return out
     prompt=('Translate these English PDF lines into accurate scientific Arabic. '
       'Use the surrounding lines as context so the Arabic reads continuously. '
